@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
+
+
+class FactOut(BaseModel):
+    id: str
+    category: str
+    content: str
+    created_at: str
+
+
+class PluginOut(BaseModel):
+    key: str
+    name: str
+    description: str
+
+
+class HealthOut(BaseModel):
+    status: str
+    llm_provider: str
+    llm_model: str
+
+
+class VoiceStatusOut(BaseModel):
+    enabled: bool
+    running: bool
+    state: str
+
+
+class MCPServerIn(BaseModel):
+    name: str
+    transport: str  # "stdio" | "http"
+    command: str | None = None
+    args: list[str] = []
+    env: dict[str, str] | None = None
+    url: str | None = None
+    default_safety_level: str = "HIGH"
+    enabled: bool = True
+
+
+class MCPServerPatch(BaseModel):
+    default_safety_level: str
+
+
+class MCPServerOut(BaseModel):
+    name: str
+    transport: str
+    command: str | None
+    args: list[str]
+    env: dict[str, str] | None
+    url: str | None
+    default_safety_level: str
+    enabled: bool
+    connected: bool
+    source: str
+    created_at: str
+
+
+class PendingActionOut(BaseModel):
+    id: str
+    session_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    safety_level: str
+    status: str
+    result: str | None
+    created_at: str
+    resolved_at: str | None

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bruce</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="status-dot"></span>
+        <span class="brand-name">Bruce</span>
+      </div>
+      <div class="topbar-right">
+        <button class="voice-pill" id="voice-pill" type="button" title="Toggle voice">
+          <span class="voice-pill-dot" id="voice-pill-dot"></span>
+          <span id="voice-pill-label">voice off</span>
+        </button>
+        <div class="model-tag" id="model-tag">connecting…</div>
+      </div>
+    </header>
+
+    <main class="chat" id="chat"></main>
+
+    <form class="composer" id="composer">
+      <textarea id="input" placeholder="Say something…" rows="1" autofocus></textarea>
+      <button type="submit" id="send-btn" aria-label="Send">↑</button>
+    </form>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

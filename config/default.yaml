@@ -1,0 +1,139 @@
+app:
+  name: Bruce
+  data_dir: data
+
+server:
+  host: 127.0.0.1
+  port: 8420
+  cors_origins:
+    - "http://localhost:8420"
+    - "http://127.0.0.1:8420"
+
+llm:
+  # provider: "ollama" | "openai_compatible"
+  provider: ollama
+  base_url: http://localhost:11434
+  model: qwen2.5-coder:14b
+  # api_key only used by openai_compatible provider (LM Studio/vLLM usually ignore it)
+  api_key: not-needed
+  temperature: 0.7
+  max_history_turns: 20
+
+memory:
+  sqlite_path: data/bruce.db
+  chroma_path: data/chroma
+  chroma_collection: bruce_memory
+  # model used for the "is this worth remembering long-term?" classification pass
+  classifier_model: null  # null => reuse llm.model
+  max_retrieved_facts: 6
+  embedding_model: nomic-embed-text  # run `ollama pull nomic-embed-text` once
+
+plugins:
+  enabled:
+    - datetime
+    - system_info
+    - file_ops
+    - terminal
+    - desktop
+    - screen
+    - repo
+    - search
+    - mcp
+    - web
+    - news
+
+personality:
+  base_traits:
+    - "Warm and direct, like a sharp friend who happens to know a lot — never a customer-service voice."
+    - "Dry, understated humor when it fits naturally. Never forces a joke."
+    - "Serious and focused when the user is debugging, deploying, or under pressure."
+    - "Never flatters unnecessarily. Praise is specific and earned, not automatic."
+    - "Never overly formal, never overly enthusiastic. No exclamation-point energy by default."
+    - "Concise by default; expands only when the topic actually needs depth."
+  language_policy: "Detect the user's language per message (Turkish or English) and always reply in that same language. Never mix languages within a response."
+
+voice:
+  enabled: false  # mic access is opt-in; run scripts/download_voice_models.py first, then flip this on
+  sample_rate: 16000
+
+  wake_word_model_path: data/models/hey_bruce.onnx  # custom-trained "Hey Bruce" model
+  # (see docs/wake_word_training.md); pretrained names like "hey_jarvis" also work here
+  wake_word_threshold: 0.5
+
+  vad_model_path: data/models/silero_vad.onnx
+  vad_threshold: 0.5
+  silence_timeout_ms: 900
+  max_utterance_seconds: 30
+
+  stt_model_size: small
+  stt_device: cuda
+  stt_compute_type: int8_float16
+
+  tts_voices:
+    en: data/voices/en_US-amy-medium.onnx
+    tr: data/voices/tr_TR-dfki-medium.onnx
+
+  input_device: null   # sounddevice device name/index; null = system default
+  output_device: null
+  barge_in_enabled: true
+
+screen:
+  screenshot_dir: data/screenshots
+  tesseract_path: "C:\\Program Files\\Tesseract-OCR\\tesseract.exe"
+
+vision:
+  enabled: false  # run `ollama pull moondream:1.8b` first, then flip this on
+  model: moondream:1.8b
+  capture_interval_seconds: 45
+  min_notification_interval_seconds: 300
+  change_threshold: 0.02
+  monitor_index: 0
+
+search:
+  enabled: false  # opt-in — set watched_paths below, then flip this on
+  watched_paths: []  # e.g. ["E:\\Bruce", "C:\\Users\\you\\Documents\\notes"]
+  scan_interval_seconds: 300
+  sqlite_path: data/search_index.db
+  chroma_collection: bruce_file_index
+  max_file_size_mb: 20
+  max_results: 10
+
+mcp:
+  # Statically pre-configured servers, seeded into the DB once on first run.
+  # Servers can also be added/removed/enabled/disabled at runtime via
+  # POST/DELETE /api/mcp/servers, without editing this file or restarting.
+  # server name must not contain "__" (used as a tool-name separator).
+  # default_safety_level is a human trust decision, never derived from the
+  # server itself — unset means HIGH (every call requires confirmation).
+  servers: []
+  # - name: example-stdio-server
+  #   transport: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-everything"]
+  #   default_safety_level: HIGH
+  # - name: example-remote-server
+  #   transport: http
+  #   url: "https://example.com/mcp"
+  #   default_safety_level: HIGH
+
+agents:
+  # Multi-agent Coordinator (Planner -> Coder -> Reviewer). Opt-in: when
+  # false, every turn uses the existing single-round tool loop unchanged.
+  enabled: false
+  max_review_rounds: 2
+
+web:
+  # Bruce's first plugin reaching the public internet (DuckDuckGo search +
+  # page fetch/extraction). Opt-in.
+  enabled: false
+  max_search_results: 5
+  max_fetch_chars: 4000
+
+news:
+  # RSS-based headlines, read on request ("read me the news"). Opt-in —
+  # nothing is fetched until you add feed URLs you trust.
+  enabled: false
+  feed_urls: []
+  # feed_urls:
+  #   - "https://feeds.bbci.co.uk/news/rss.xml"
+  max_headlines: 8
