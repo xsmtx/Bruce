@@ -1,0 +1,52 @@
+// Mirrors the payload shapes the backend actually sends — see
+// api/schemas.py's PendingActionOut and the agent.* event payloads
+// published in agents/coordinator.py.
+
+export interface PendingAction {
+  id: string
+  session_id: string
+  tool_name: string
+  arguments: Record<string, unknown>
+  safety_level: string
+  status: 'pending' | 'approving' | 'executed' | 'denied' | 'failed'
+  result: string | null
+  created_at: string
+  resolved_at: string | null
+}
+
+export interface ArchitectureDecidedPayload {
+  session_id: string
+  approach: string
+  security_review: boolean
+}
+
+export interface AgentPlanPayload {
+  session_id: string
+  plan: string
+  executor: string
+}
+
+export interface ReviewVerdictPayload {
+  session_id: string
+  round: number
+  passed: boolean
+  comments: string
+}
+
+export interface SecurityVerdictPayload {
+  session_id: string
+  passed: boolean
+  comments: string
+}
+
+// A single ordered timeline: chat bubbles, pending-action cards, and
+// agent-event cards all interleave chronologically in one scrolling
+// transcript, same as the original app.js appended everything into one
+// #chat element in receipt order.
+export type TimelineItem =
+  | { kind: 'message'; id: string; role: 'user' | 'assistant'; text: string; pending: boolean; error: boolean }
+  | { kind: 'pending-action'; id: string; action: PendingAction }
+  | { kind: 'architecture'; id: string; payload: ArchitectureDecidedPayload }
+  | { kind: 'plan'; id: string; payload: AgentPlanPayload }
+  | { kind: 'review'; id: string; payload: ReviewVerdictPayload }
+  | { kind: 'security'; id: string; payload: SecurityVerdictPayload }
