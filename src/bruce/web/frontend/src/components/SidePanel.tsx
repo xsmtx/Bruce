@@ -3,6 +3,7 @@ import { PluginsPanel } from './PluginsPanel'
 import { SystemPanel } from './SystemPanel'
 import { AgentRunsPanel } from './AgentRunsPanel'
 import { MicLevelPanel } from './MicLevelPanel'
+import { SkillsPanel } from './SkillsPanel'
 
 interface SidePanelProps {
   open: boolean
@@ -24,6 +25,7 @@ export function SidePanel({ open, onClose, voiceEnabled, micLevel }: SidePanelPr
         <SystemPanel active={open} />
         <MicLevelPanel enabled={voiceEnabled} level={micLevel} />
         <AgentRunsPanel active={open} />
+        <SkillsPanel active={open} />
         <MemoryPanel active={open} />
         <PluginsPanel active={open} />
       </div>

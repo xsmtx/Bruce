@@ -82,6 +82,39 @@ export interface AgentsStatus {
   runs: AgentRun[]
 }
 
+// Mirrors api/schemas.py's SkillOut / DetectedPatternOut.
+export interface Skill {
+  id: string
+  name: string
+  tool_sequence: string[]
+  safety_level: string
+  requires_confirmation: boolean
+  rollback_notes: string | null
+  source: string
+  created_at: string
+}
+
+export interface DetectedPattern {
+  tool_sequence: string[]
+  occurrences: number
+  session_ids: string[]
+  already_saved: boolean
+}
+
+export interface SkillStepResult {
+  tool_name: string
+  status: 'executed' | 'deferred'
+  result: string | null
+  pending_action_id: string | null
+}
+
+export interface SkillRunResult {
+  skill_id: string
+  session_id: string
+  completed: boolean
+  steps: SkillStepResult[]
+}
+
 // A single ordered timeline: chat bubbles, pending-action cards, and
 // agent-event cards all interleave chronologically in one scrolling
 // transcript, same as the original app.js appended everything into one
