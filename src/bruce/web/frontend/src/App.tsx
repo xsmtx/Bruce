@@ -33,7 +33,7 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(false)
   const [authRequired, setAuthRequired] = useState(false)
 
-  const { status: voiceStatus, toggle: toggleVoice, toggling, micLevel } = useVoiceEvents()
+  const { status: voiceStatus, toggle: toggleVoice, toggling, micLevel, ttsLevel } = useVoiceEvents()
   const { resolveAction } = useActionEvents(dispatch)
   useAgentEvents(dispatch)
 
@@ -99,7 +99,7 @@ export default function App() {
       </header>
 
       <div className="stage">
-        <Scene state={avatarState} />
+        <Scene state={avatarState} ttsLevel={ttsLevel} />
       </div>
 
       <ChatTranscript items={timeline} onResolveAction={resolveAction} />

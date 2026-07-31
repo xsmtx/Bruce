@@ -17,6 +17,7 @@ export function useVoiceEvents() {
   const [status, setStatus] = useState<VoiceStatus>({ state: 'off', label: 'voice off', enabled: false })
   const [toggling, setToggling] = useState(false)
   const [micLevel, setMicLevel] = useState(0)
+  const [ttsLevel, setTtsLevel] = useState(0)
   const wsRef = useRef<WebSocket | null>(null)
 
   const connect = useCallback(() => {
@@ -30,11 +31,14 @@ export function useVoiceEvents() {
         setStatus({ state, label: state, enabled: true })
       } else if (msg.topic === 'voice.mic_level') {
         setMicLevel(msg.payload.level as number)
+      } else if (msg.topic === 'voice.tts_level') {
+        setTtsLevel(msg.payload.level as number)
       }
     }
     ws.onclose = () => {
       wsRef.current = null
       setMicLevel(0)
+      setTtsLevel(0)
     }
   }, [])
 
@@ -90,5 +94,5 @@ export function useVoiceEvents() {
     }
   }, [status.enabled, connect])
 
-  return { status, toggle, toggling, micLevel }
+  return { status, toggle, toggling, micLevel, ttsLevel }
 }

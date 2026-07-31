@@ -328,12 +328,22 @@ class VoiceLoop:
         cancel_event = threading.Event()
         reference_buffer = _ReferenceBuffer(target_sample_rate=self._sample_rate)
         sample_rate = self._speaker.sample_rate(language)
+        loop = asyncio.get_running_loop()
 
         def should_continue() -> bool:
             return not cancel_event.is_set()
 
         def on_chunk_played(chunk: np.ndarray) -> None:
             reference_buffer.push(chunk, sample_rate)
+            # AudioIO.play() runs on a worker thread (asyncio.to_thread below),
+            # so this callback fires off the event loop -- EventBus.publish is
+            # async and can't be awaited directly here (audio_io.py's own
+            # docstring: "PortAudio callbacks must never touch the asyncio
+            # event loop directly"). Fire-and-forget, same as mic_level.
+            level = compute_level(chunk)
+            asyncio.run_coroutine_threadsafe(
+                self._events.publish("voice.tts_level", {"level": level}), loop
+            )
 
         monitor_task = (
             asyncio.create_task(self._monitor_barge_in(cancel_event, reference_buffer))

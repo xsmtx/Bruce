@@ -7,9 +7,9 @@ import type { AvatarState } from '../hooks/useVoiceEvents'
 // Abstract, faceless "energy core" avatar — deliberate choice over a
 // humanoid face: no rigged/blend-shaped model is buildable in this
 // environment, and a procedural face risks the uncanny-valley problem
-// the design explicitly avoids. lip-sync (a later slice) becomes
-// audio-reactive distort/speed on this same material — no face rig
-// ever needed.
+// the design explicitly avoids. Lip-sync is audio-reactive distort/glow
+// on this same material, driven by real TTS playback loudness (`ttsLevel`,
+// from the voice.tts_level WS event) while speaking — no face rig needed.
 
 // Colors are reused from the voice pill's existing per-state palette
 // (index.css's .voice-pill.<state> .voice-pill-dot rules), not invented
@@ -22,11 +22,20 @@ const STATE_STYLE: Record<AvatarState, { color: string; distort: number; distort
   error: { color: '#ff5b6e', distort: 0.15, distortSpeed: 0.6, ringSpeed: 0.3 },
 }
 
+// How much real TTS loudness (0-1) can push distort/glow above the
+// speaking state's static baseline -- tuned so silence-within-speaking
+// (a mid-sentence pause) settles back near the baseline rather than
+// looking frozen, and a loud syllable produces a visible pulse.
+const TTS_DISTORT_BOOST = 0.4
+const TTS_EMISSIVE_BOOST = 0.8
+const BASE_EMISSIVE_INTENSITY = 0.6
+
 interface AvatarCoreProps {
   state: AvatarState
+  ttsLevel: number
 }
 
-export function AvatarCore({ state }: AvatarCoreProps) {
+export function AvatarCore({ state, ttsLevel }: AvatarCoreProps) {
   const ringA = useRef<Mesh>(null)
   const ringB = useRef<Mesh>(null)
   const ringAMaterial = useRef<MeshBasicMaterial>(null)
@@ -48,6 +57,15 @@ export function AvatarCore({ state }: AvatarCoreProps) {
     ringAMaterial.current?.color.copy(currentColor)
     ringBMaterial.current?.color.copy(currentColor)
     light.current?.color.copy(currentColor)
+
+    // Audio-reactive lip-sync: while actually speaking, push distort/glow
+    // above the state's static baseline proportional to real TTS loudness.
+    // Every other state is untouched -- ttsLevel is 0 there anyway.
+    if (coreMaterial.current) {
+      const boost = state === 'speaking' ? ttsLevel : 0
+      coreMaterial.current.distort = style.distort + boost * TTS_DISTORT_BOOST
+      coreMaterial.current.emissiveIntensity = BASE_EMISSIVE_INTENSITY + boost * TTS_EMISSIVE_BOOST
+    }
   })
 
   return (

@@ -31,6 +31,7 @@ _VOICE_TOPICS = [
     "voice.speaking_interrupted",
     "voice.turn_failed",
     "voice.mic_level",
+    "voice.tts_level",
 ]
 
 
