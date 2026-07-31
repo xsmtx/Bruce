@@ -1690,6 +1690,66 @@ output — the same end-to-end proof the automated test exercises, run
 manually against the actual running app. Full backend suite (365 tests)
 and `ruff` clean.
 
+### Slice 5: Skills side panel
+
+Pure frontend — no backend changes — connecting the fully working
+Phase 7 API (slices 1-4) to the UI as a 6th `SidePanel` section
+(System, Microphone, Agents, **Skills**, Memory, Plugins).
+
+**`hooks/useSkills.ts` owns both `skills` and `patterns` state in one
+hook**, fetched together on `refresh()`, deliberately not split into two
+independent hooks: saving a suggested pattern needs both lists to update
+at once (the pattern's `already_saved` flips, the new skill appears),
+which is simplest as a single shared refetch. Follows the same
+fetch-on-active shape as `useMemoryFacts.ts`/`usePlugins.ts` (a manual
+"Refresh" button, no continuous polling) rather than System/Agents'
+3-second poll — skills and detected patterns don't change from external
+processes at that frequency.
+
+**`components/SkillsPanel.tsx` renders two `.panel-section` blocks from
+one component** — a deliberate, noted exception to the established
+one-file-one-section convention, justified because both sections share
+`useSkills` and must visually update together when a pattern is saved.
+The "Suggested" section lists patterns where `already_saved === false`
+with a "Save as Skill" button (auto-generated name: `tool_sequence.join
+(' → ')`, no name-input UI — simplest defensible first version). The
+"Skills" section lists saved skills with a safety badge reusing the
+existing two-color (green/red) split already established for
+pending-action cards, keyed off `requires_confirmation` rather than
+introducing a new five-color palette for `SafetyLevel`'s five levels,
+and the same two-click `SkillDeleteButton` pattern as `MemoryPanel`'s
+`DeleteButton` (duplicated, not extracted — same precedent as not
+over-abstracting at two occurrences).
+
+**The run form is deliberately a raw JSON-array textarea, not a
+generated per-tool form** — a session-id input (defaulted from
+`localStorage`'s `bruce_session_id`, the same key `useChat.ts` already
+uses) plus one JSON object per `tool_sequence` step. This matches
+`PendingActionCard.tsx`'s own existing precedent of showing raw JSON
+rather than a generated form; a genuine schema-driven form would need
+each `ToolSpec`'s JSON-schema `parameters` exposed over the API, which
+nothing today does. Submitting renders each step's real `tool_name`/
+`status`, and for a `deferred` step, the real `pending_action_id` with a
+note to approve it through the existing pending-action UI elsewhere in
+the app — no new approve UI, reusing what exists.
+
+**Live-verified end-to-end in the browser**, both against the dev
+server and a real production build (`npm run build`) served through the
+actual `uvicorn` backend: a real repeated `get_current_datetime` 3-gram
+pattern (deliberately produced via four consecutive identical real chat
+turns, since the panel's default `sequence_length=3` query needs an
+actual 3-length repeat, not just the same tool called twice) appeared
+under Suggested; "Save as Skill" moved it to Skills with a real
+refetch-confirmed `already_saved` flip (not an optimistic local update);
+the saved read-only skill ran from the UI with real timestamps
+rendered; a `run_shell_command` skill halted with a real deferred
+`pending_action_id` shown in the UI, which was then approved through the
+existing, unmodified `/api/actions/{id}/approve` route and actually
+executed (real `echo` output) — proving the UI-level interop the API
+level already proved in slice 4. Two-click delete verified against both
+skills. No console errors introduced (one pre-existing, unrelated
+`THREE.Clock` deprecation warning observed, not touched).
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

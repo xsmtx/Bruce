@@ -520,6 +520,30 @@ which was then approved through the existing, unmodified `/api/actions/
 {id}/approve` route and actually executed (real `dir` output) — proving
 the two systems work together, not just independently.
 
+**Slice 5 (done): Skills side panel.** Connects the fully working
+backend (slices 1-4) to the UI, closing the loop on "detect → ask →
+save → run" — "Save as Skill" on a suggested pattern is the literal
+ask the roadmap has described since slice 2. A 6th `SidePanel` section
+(System, Microphone, Agents, **Skills**, Memory, Plugins), following the
+established fetch-on-active pattern (not polled) since skills/patterns
+don't change externally at System/Agents' frequency. `useSkills.ts`
+deliberately combines both `GET /api/skills` and `GET /api/skills/
+patterns` into one hook so saving a pattern updates both lists together
+(the pattern's `already_saved` flips, the new skill appears) from a
+single refetch. The run form uses a raw session-id input plus a JSON-
+array textarea for arguments, matching `PendingActionCard.tsx`'s
+existing precedent of raw JSON over a generated form — a genuine
+per-tool-schema form would need parameter introspection the API doesn't
+expose. Live-verified end-to-end in the browser against the real
+backend and a real production build served through `uvicorn`: a real
+repeated `get_current_datetime` pattern appeared under Suggested, was
+saved and moved to Skills with a real refetch-confirmed `already_saved`
+flip, ran successfully with real results rendered; a `run_shell_command`
+skill halted with a real deferred `pending_action_id` shown in the UI,
+which was approved through the existing `/api/actions/{id}/approve`
+route and actually executed (real `echo` output); two-click delete
+verified against both skills.
+
 ## Phase 8 — Remote access & containerized architecture
 Authenticated local API server reachable from phone/tablet/other machines.
 Each major component (gateway, LLM, speech, vision, memory, RAG, automation,
