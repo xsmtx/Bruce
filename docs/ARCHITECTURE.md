@@ -1463,6 +1463,83 @@ which was then approved through the real `/api/actions/{id}/approve`
 flow and executed for real (confirmed via its actual `dir` output).
 Full backend suite (328 tests) and `ruff` clean.
 
+### Slice 2: repeated tool-call sequence detection
+
+The first real piece of "detect repeated workflows" — deliberately still
+just detection, no Skill concept, no asking, no saving.
+
+**What counts as a repeated pattern, decided explicitly**: a sequence of
+tool *names* (not exact arguments), of a fixed length, occurring more
+than once, **never crossing a session boundary**. Argument-blind on
+purpose — a "check git status → run tests → commit → push" workflow is
+the same workflow whether the commit message differs each time; matching
+on exact arguments would almost never fire. Session-scoped on purpose —
+two unrelated sessions each calling the same single tool once isn't a
+workflow, it's coincidence, so a match window is never allowed to span
+two different `session_id`s. This is intentionally the simplest
+defensible first algorithm (exact N-gram match, not fuzzy/semantic, not
+argument-aware), matching this project's established pattern of shipping
+a narrow, correct first version before an ambitious one.
+
+**`skills/detection.py`'s `find_repeated_sequences(entries,
+sequence_length=3, min_occurrences=2)`** is a pure function — no
+database, no I/O — taking `ToolCallHistory`'s dict shape already in
+chronological order. Groups entries by `session_id` (preserving arrival
+order within each group), slides a `sequence_length`-wide window of
+`tool_name` across each session's own call list independently, counts
+exact tuple matches globally, and returns every distinct sequence
+meeting `min_occurrences` as a `DetectedPattern` (`tool_sequence`,
+`occurrences`, deduped `session_ids`), sorted by occurrence count
+descending. No dedup of trivially-overlapping windows within one
+repeated run (e.g. the same tool called 5 times in a row produces
+several overlapping 1-length matches of itself) — an accepted,
+documented characteristic of plain N-gram counting, not special-cased
+away in this version.
+
+**`skills/history.py`** gained **`list_all_chronological(session_id=
+None)`** — oldest-first, unlimited, same `_to_dict` shape and query
+pattern as `list_recent()` but ordered ascending instead of descending
+and uncapped instead of `limit=100`. `list_recent` is for "what just
+happened" glances; detection needs the *complete* history in the order
+it actually occurred.
+
+**`GET /api/skills/patterns`** (added to `api/routes/skills.py`
+alongside slice 1's `/history`) takes `sequence_length`/`min_occurrences`
+query params, calls `list_all_chronological()` then the detector, and
+returns `DetectedPatternOut` entries. Still no frontend `SidePanel`
+section — same "verify the data model before building UI on top of it"
+call as slice 1 and as Phase 6 slice 5.
+
+**Testing**: `tests/test_skills_detection.py` is a pure-function test
+suite needing no database — including a dedicated test that a sequence
+is never falsely matched across a session boundary (session A ending
+`[..., X, Y]` and session B starting `[Y, Z, ...]` must never produce a
+spurious `(X, Y)`-meets-`(Y, Z)` cross-session candidate). The route-level
+test in `tests/test_api_skills.py` needed a **separate provider for the
+memory classifier's own `.chat()` call** — reusing the same
+`QueuedStubProvider` for both the conversation loop and the classifier
+would let the classifier's call silently steal a queue slot meant for a
+tool-chain round (the exact pitfall `test_agent_coordinator.py`'s
+`QueuedStubProvider` docstring already documents), which is exactly what
+happened on the first attempt at this test (the classifier consumed the
+second turn's queued tool-call response, so no second real tool call
+happened) — caught by the test failing honestly rather than silently
+passing on a smaller effective scenario, then fixed by monkeypatching
+`build_provider` to hand back a distinct `StubProvider` for the
+classifier's model config.
+
+**Live-verified against the real backend**: two real chat turns in one
+real session each produced a real `get_current_datetime` call (confirmed
+via `GET /api/skills/history`), and `GET /api/skills/patterns` correctly
+reported the repeated sequence — and, since this ran against the same
+long-lived local database used throughout this session's manual
+verification, the result genuinely spanned three independently-created
+real sessions (`occurrences: 4` across `pattern-verify-1`,
+`pattern-verify-2`, and slice 1's leftover `skills-verify-1`), which is
+itself a small but real demonstration of exactly the cross-session
+detection the feature is meant to do. Full backend suite (341 tests) and
+`ruff` clean.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

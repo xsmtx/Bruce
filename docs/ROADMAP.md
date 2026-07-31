@@ -457,6 +457,26 @@ call (`get_current_datetime`) and a real confirmation-required one
 (`run_shell_command`, approved through the real confirmation flow) both
 show up correctly with the right `required_confirmation` value.
 
+**Slice 2 (done): repeated tool-call sequence detection.** The first
+real piece of "detect repeated workflows" — still no Skill concept, no
+asking the user, no saving, per the user's own scoping choice.
+`skills/detection.py`'s `find_repeated_sequences()` is a pure function
+(no I/O) that N-gram matches over tool *names* (not exact arguments — a
+workflow is the same workflow whether a commit message differs each
+time), grouped by session so a match window never crosses a session
+boundary — two unrelated sessions calling the same tool once each isn't
+a workflow, it's coincidence. Intentionally the simplest defensible
+first algorithm: exact match, not fuzzy/semantic, not argument-aware.
+`skills/history.py` gained `list_all_chronological()` (oldest-first,
+unlimited — `list_recent()`'s newest-first/capped shape is for "what
+just happened" glances, wrong for a detector that needs the full
+history). New `GET /api/skills/patterns` runs the detector over real
+history; still no frontend, same "data model before UI" call as slice 1.
+Live-verified against the real backend: two real chat turns in one
+session each produced a real `get_current_datetime` call, and the
+route correctly detected the repeated sequence across real,
+independently-created sessions.
+
 ## Phase 8 — Remote access & containerized architecture
 Authenticated local API server reachable from phone/tablet/other machines.
 Each major component (gateway, LLM, speech, vision, memory, RAG, automation,
