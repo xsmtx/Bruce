@@ -27,7 +27,9 @@ def build_vision_loop(settings: Settings, event_bus: EventBus) -> VisionLoop:
     from bruce.vision.pipeline import VisionLoop
 
     vision = settings.vision
-    provider = OllamaProvider(base_url=settings.llm.base_url, model=vision.model)
+    provider = OllamaProvider(
+        base_url=settings.llm.base_url, model=vision.model, keep_alive=settings.llm.keep_alive
+    )
     return VisionLoop(
         provider=provider,
         event_bus=event_bus,

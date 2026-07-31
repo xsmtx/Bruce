@@ -14,9 +14,10 @@ logger = get_logger(__name__)
 
 
 class OllamaProvider(LLMProvider):
-    def __init__(self, base_url: str, model: str) -> None:
+    def __init__(self, base_url: str, model: str, keep_alive: str = "30m") -> None:
         self.model = model
         self._client = ollama.AsyncClient(host=base_url)
+        self._keep_alive = keep_alive
 
     def _to_ollama_messages(self, messages: list[ChatMessage]) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
@@ -45,6 +46,7 @@ class OllamaProvider(LLMProvider):
             messages=self._to_ollama_messages(messages),
             options={"temperature": temperature},
             stream=True,
+            keep_alive=self._keep_alive,
         )
         async for chunk in stream:
             content = chunk.get("message", {}).get("content", "")
@@ -64,6 +66,7 @@ class OllamaProvider(LLMProvider):
             options={"temperature": temperature},
             tools=tools,
             stream=False,
+            keep_alive=self._keep_alive,
         )
         message = response.get("message", {})
         raw_tool_calls = message.get("tool_calls") or []

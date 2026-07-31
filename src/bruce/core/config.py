@@ -40,6 +40,12 @@ class LLMConfig(BaseModel):
     api_key: str = "not-needed"
     temperature: float = 0.7
     max_history_turns: int = 20
+    # Ollama-only: without this, Ollama unloads the model between calls on
+    # some setups (observed: every single request paying a ~5s cold-load
+    # penalty, even consecutive tool-loop rounds within one turn), which
+    # shows up as both slow replies and CPU/RAM spikes from repeatedly
+    # reading a multi-GB model off disk. Keeps it resident in VRAM instead.
+    keep_alive: str = "30m"
 
 
 class MemoryConfig(BaseModel):

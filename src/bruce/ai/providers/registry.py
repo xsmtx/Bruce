@@ -10,7 +10,9 @@ from bruce.core.config import LLMConfig
 
 def build_provider(config: LLMConfig) -> LLMProvider:
     if config.provider == "ollama":
-        return OllamaProvider(base_url=config.base_url, model=config.model)
+        return OllamaProvider(
+            base_url=config.base_url, model=config.model, keep_alive=config.keep_alive
+        )
     if config.provider == "openai_compatible":
         return OpenAICompatibleProvider(
             base_url=config.base_url, model=config.model, api_key=config.api_key
