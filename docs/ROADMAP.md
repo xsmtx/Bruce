@@ -424,6 +424,25 @@ pipeline with a real microphone (not synthetic test frames): watched the
 level genuinely fluctuate with real ambient room noise in both the dev
 server and the production build.
 
+**Slice 8 (done): audio-reactive lip-sync.** The last named-but-deferred
+Phase 6 piece besides camera/bloom post-processing (still future work).
+`AvatarCore.tsx` is a deliberately faceless "energy core" — no mouth
+mesh, no rig — so lip-sync means driving its existing `distort`/glow
+material parameters from real TTS playback loudness, not phoneme/viseme
+animation. `voice/pipeline.py`'s `on_chunk_played` (already firing per
+~100ms playback sub-chunk for the echo-canceller reference buffer) now
+also publishes `voice.tts_level`, mirroring `voice.mic_level` exactly —
+though since `AudioIO.play()` runs on a worker thread, the publish is
+scheduled back onto the event loop via
+`asyncio.run_coroutine_threadsafe` rather than awaited directly.
+`useVoiceEvents.ts` gains a `ttsLevel` state threaded through
+`Scene.tsx` into `AvatarCore.tsx`, which reads it live inside its
+existing per-frame loop and boosts `distort`/`emissiveIntensity` above
+the speaking state's static baseline only while actually speaking —
+every other state is unchanged. Live-verified with real voice enabled
+and real speech: a real conversation turn completed with real TTS audio
+playing back correctly through the updated pipeline.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry

@@ -1378,6 +1378,49 @@ clean (one pre-existing, unrelated formatting line in
 `voice/pipeline.py`, already known from earlier in the project, left
 as-is rather than reformatted as part of this change).
 
+### Slice 8: audio-reactive lip-sync
+
+`AvatarCore.tsx`'s own existing code comment already stated the design:
+lip-sync is audio-reactive `distort`/glow on the same faceless "energy
+core" material, not phoneme/viseme blend-shape animation — there's no
+mouth mesh or rig to drive one. This slice wires that up.
+
+`voice/pipeline.py`'s `_speak_sentences()`'s `on_chunk_played` callback
+(already firing once per ~100ms playback sub-chunk to feed the echo
+canceller's `_ReferenceBuffer`) now also computes `compute_level(chunk)`
+(the same `voice/dsp.py` helper `voice.mic_level` already uses) and
+publishes `voice.tts_level`. The one real wrinkle: `AudioIO.play()` —
+and therefore `on_chunk_played` — runs on a worker thread
+(`asyncio.to_thread`), while `EventBus.publish` is `async def` and
+can't be awaited from off the event loop. `_speak_sentences` captures
+`loop = asyncio.get_running_loop()` before entering the thread, and
+`on_chunk_played` schedules the publish via
+`asyncio.run_coroutine_threadsafe(..., loop)` — fire-and-forget, same
+spirit as `mic_level`'s own metering. `api/routes/voice.py`'s
+`_VOICE_TOPICS` whitelist gained `"voice.tts_level"` so the existing
+`/ws/voice-events` route forwards it with no other route changes.
+
+Frontend: `useVoiceEvents.ts` gained a `ttsLevel` state mirroring
+`micLevel` (branch on the new topic, reset to 0 on WS close), threaded
+through `App.tsx` → `Scene.tsx` → `AvatarCore.tsx`. `AvatarCore.tsx`
+reads `ttsLevel` directly inside its existing `useFrame` closure (same
+pattern `state` already used — R3F re-subscribes the callback every
+render, so no ref needed) and, only while `state === 'speaking'`, boosts
+`coreMaterial.current.distort`/`.emissiveIntensity` above the speaking
+state's static baseline proportional to `ttsLevel`. Every other state
+is untouched.
+
+New `test_tts_level_events_published_during_run` mirrors the existing
+`test_mic_level_events_published_during_run` exactly, and — since the
+test harness's fake `AudioIO.play()` is still invoked through the real
+`asyncio.to_thread` — genuinely exercises the `run_coroutine_threadsafe`
+thread-handoff, not a bypass of it.
+
+Live-verified with real voice enabled and real speech (not synthetic
+frames): a real conversation turn completed with a real spoken reply
+played back correctly through the modified pipeline. Full backend suite
+(377 tests) and `ruff` clean.
+
 ## Skills / workflow-learning system (Phase 7 slice 1: persistent tool-call history)
 
 Phase 7's defining feature — detect repeated workflows, *ask* before
