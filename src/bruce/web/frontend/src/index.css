@@ -130,7 +130,7 @@ body {
 }
 
 .stage {
-  height: 220px;
+  height: 300px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
