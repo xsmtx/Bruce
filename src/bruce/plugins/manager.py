@@ -7,34 +7,30 @@ Phase-2 extension of `_BUILTIN_REGISTRY` below, not a redesign.
 
 from __future__ import annotations
 
+import importlib
+
 from bruce.core.logging import get_logger
 from bruce.plugins.base import Plugin, ToolSpec
-from bruce.plugins.builtin.datetime_plugin import DateTimePlugin
-from bruce.plugins.builtin.desktop_plugin import DesktopPlugin
-from bruce.plugins.builtin.file_ops_plugin import FileOpsPlugin
-from bruce.plugins.builtin.mcp_plugin import MCPPlugin
-from bruce.plugins.builtin.news_plugin import NewsPlugin
-from bruce.plugins.builtin.repo_plugin import RepoPlugin
-from bruce.plugins.builtin.screen_plugin import ScreenPlugin
-from bruce.plugins.builtin.search_plugin import SearchPlugin
-from bruce.plugins.builtin.system_info_plugin import SystemInfoPlugin
-from bruce.plugins.builtin.terminal_plugin import TerminalPlugin
-from bruce.plugins.builtin.web_plugin import WebPlugin
 
 logger = get_logger(__name__)
 
-_BUILTIN_REGISTRY: dict[str, type[Plugin]] = {
-    "datetime": DateTimePlugin,
-    "system_info": SystemInfoPlugin,
-    "file_ops": FileOpsPlugin,
-    "terminal": TerminalPlugin,
-    "desktop": DesktopPlugin,
-    "screen": ScreenPlugin,
-    "repo": RepoPlugin,
-    "search": SearchPlugin,
-    "mcp": MCPPlugin,
-    "web": WebPlugin,
-    "news": NewsPlugin,
+# (module path, class name) rather than an imported class -- resolved lazily
+# in load_enabled(), only for keys actually requested. Some builtins (e.g.
+# desktop_plugin) import Windows-only packages at their own module top level;
+# importing them eagerly here regardless of `enabled` would break on any
+# platform lacking those packages, even for plugins that don't use them.
+_BUILTIN_REGISTRY: dict[str, tuple[str, str]] = {
+    "datetime": ("bruce.plugins.builtin.datetime_plugin", "DateTimePlugin"),
+    "system_info": ("bruce.plugins.builtin.system_info_plugin", "SystemInfoPlugin"),
+    "file_ops": ("bruce.plugins.builtin.file_ops_plugin", "FileOpsPlugin"),
+    "terminal": ("bruce.plugins.builtin.terminal_plugin", "TerminalPlugin"),
+    "desktop": ("bruce.plugins.builtin.desktop_plugin", "DesktopPlugin"),
+    "screen": ("bruce.plugins.builtin.screen_plugin", "ScreenPlugin"),
+    "repo": ("bruce.plugins.builtin.repo_plugin", "RepoPlugin"),
+    "search": ("bruce.plugins.builtin.search_plugin", "SearchPlugin"),
+    "mcp": ("bruce.plugins.builtin.mcp_plugin", "MCPPlugin"),
+    "web": ("bruce.plugins.builtin.web_plugin", "WebPlugin"),
+    "news": ("bruce.plugins.builtin.news_plugin", "NewsPlugin"),
 }
 
 
@@ -45,11 +41,14 @@ class PluginManager:
 
     async def load_enabled(self) -> None:
         for key in self._requested:
-            plugin_cls = _BUILTIN_REGISTRY.get(key)
-            if plugin_cls is None:
+            entry = _BUILTIN_REGISTRY.get(key)
+            if entry is None:
                 logger.warning("unknown_plugin_requested", plugin=key)
                 continue
+            module_path, class_name = entry
             try:
+                module = importlib.import_module(module_path)
+                plugin_cls: type[Plugin] = getattr(module, class_name)
                 plugin = plugin_cls()
                 await plugin.on_load()
                 self._plugins[key] = plugin

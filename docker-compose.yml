@@ -1,0 +1,16 @@
+services:
+  bruce:
+    build: .
+    ports:
+      - "8420:8420"
+    volumes:
+      - ./data:/app/data
+    environment:
+      BRUCE_SERVER__HOST: "0.0.0.0"
+      BRUCE_SERVER__API_TOKEN: ${BRUCE_API_TOKEN:?set BRUCE_API_TOKEN in .env}
+      # The host's Ollama keeps running natively (GPU access already works
+      # there) -- reached from inside the container via Docker Desktop's
+      # host.docker.internal DNS name, not containerized itself.
+      BRUCE_LLM__BASE_URL: "http://host.docker.internal:11434"
+      BRUCE_PLUGINS__ENABLED: '["datetime","system_info","file_ops","repo","search","mcp","web","news"]'
+    restart: unless-stopped

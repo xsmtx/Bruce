@@ -19,17 +19,29 @@ API surface instead of a process boundary.
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 
-import win32api
-import win32con
-import win32job
+# win32job Job Object confinement is Windows-only; on other platforms (e.g.
+# inside a Linux container) this module still needs to import cleanly so
+# terminal_plugin/repo_plugin/system_info_plugin -- which don't themselves
+# use anything Windows-specific -- can be imported too. `_job_objects_available`
+# starts False there, so the confinement code paths below are simply never
+# reached; a subprocess still runs, just relying on the container's own
+# process isolation as the confinement boundary instead of a Job Object.
+if sys.platform == "win32":
+    import win32api
+    import win32con
+    import win32job
+else:
+    win32api = win32con = win32job = None  # type: ignore[assignment]
 
 from bruce.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-_job_objects_available = True  # cached verdict; flipped to False on first failure
+# Cached verdict; flipped to False on first failure (or never true off-Windows).
+_job_objects_available = sys.platform == "win32"
 
 
 class SandboxTimeoutError(Exception):

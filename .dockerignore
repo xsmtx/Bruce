@@ -1,0 +1,9 @@
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+.git
+data
+src/bruce/web/frontend/node_modules
+src/bruce/web/frontend/dist
