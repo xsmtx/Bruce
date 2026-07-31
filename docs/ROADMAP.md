@@ -431,6 +431,32 @@ safety classification (read-only → critical), rollback strategy, required
 confirmations, and are editable/exportable/importable as JSON/YAML. Critical
 skills always re-confirm, every time, no exceptions.
 
+**Slice 1 (done): persistent tool-call history.** Before any detection
+could exist, there was nothing to detect patterns *in* — confirmed by
+reading the code, not assumed: `core/events.py`'s `EventBus` is pure
+fire-and-forget, `memory/models.py`'s `ConversationTurn` only stores raw
+dialogue text, and `automation/models.py`'s `PendingAction` only covers
+calls that needed confirmation. Same shape of gap as Phase 6 slice 4's
+GPU/CPU/agent-state research — asked the user where to start, and
+(mirroring "infra first" for Phase 6) they chose the same answer: build
+the missing data source first, no detection or Skill concept yet. New
+`skills/` package (mirrors `agents/` as this phase's dedicated home):
+`skills/models.py`'s `ToolCallLog` is a plain append-only log sharing
+`memory.models.Base`, same pattern as `PendingAction`; `skills/
+history.py`'s `ToolCallHistory` wraps `record()`/`list_recent()`. Wired
+into `ai/tool_loop.py`'s `run_tool_loop()` — the single choke point for
+every tool call in the app (both the single-agent path and the
+Coordinator's executor rounds go through it) — recording both
+immediately-executed and confirmation-required calls, so the log is
+complete regardless of which path a call took. New `GET
+/api/skills/history` exists for verification and for whatever the next
+slice needs to build against; deliberately no frontend panel yet,
+matching Phase 6's "verify the data model before building UI on top of
+it" pattern. Live-verified against the real backend: a real read-only
+call (`get_current_datetime`) and a real confirmation-required one
+(`run_shell_command`, approved through the real confirmation flow) both
+show up correctly with the right `required_confirmation` value.
+
 ## Phase 8 — Remote access & containerized architecture
 Authenticated local API server reachable from phone/tablet/other machines.
 Each major component (gateway, LLM, speech, vision, memory, RAG, automation,

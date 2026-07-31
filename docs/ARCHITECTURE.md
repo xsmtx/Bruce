@@ -1378,6 +1378,91 @@ clean (one pre-existing, unrelated formatting line in
 `voice/pipeline.py`, already known from earlier in the project, left
 as-is rather than reformatted as part of this change).
 
+## Skills / workflow-learning system (Phase 7 slice 1: persistent tool-call history)
+
+Phase 7's defining feature — detect repeated workflows, *ask* before
+turning one into a reusable Skill — needs something to detect patterns
+in. Before this slice there was nothing: `core/events.py`'s `EventBus`
+is pure fire-and-forget pub/sub (`ai/tool_loop.py` already published a
+`conversation.tool_call` event on every immediately-executed call, but
+nothing persisted it); `memory/models.py`'s `ConversationTurn` only
+stores raw dialogue text, not structured tool-call records;
+`automation/models.py`'s `PendingAction` is the closest existing thing
+but only covers calls that needed human confirmation, and even those
+aren't retained anywhere in a form useful for pattern-mining once
+resolved. This is the same shape of gap Phase 6 slice 4's research found
+for GPU/CPU/agent state — the user was asked where to start, and
+(mirroring "infra first" for Phase 6) chose the same answer: build the
+missing persistent data source first, no detection or Skill concept yet.
+
+**New `skills/` package**, mirroring `agents/`'s role as a dedicated
+package for a Phase's own subsystem, rather than overloading
+`automation/` (specifically the confirmation-gate framework) or
+`memory/` (semantic/conversation memory) with a concern that's really
+Phase 7's own:
+
+- **`skills/models.py`**'s `ToolCallLog` shares `memory.models.Base`
+  exactly like `PendingAction` does (same SQLite database, same
+  `Base.metadata.create_all()` auto-pickup in `SqliteStore.__init__` —
+  no wiring changes needed there). Fields closely mirror
+  `PendingAction`'s shape (`id`, `session_id`, `tool_name`,
+  `arguments_json`, `safety_level`) plus `required_confirmation: bool`.
+  No `status`/`result`/`resolved_at` — unlike `PendingAction` this is a
+  plain append-only log, not a stateful lifecycle.
+- **`skills/history.py`**'s `ToolCallHistory` has the same constructor
+  shape as `PendingActionManager` (`sqlite: SqliteStore`, nothing else):
+  `record(session_id, tool_name, arguments, safety_level,
+  required_confirmation)` writes one row; `list_recent(session_id=None,
+  limit=100)` reads them back newest-first for the verification
+  endpoint.
+
+**Wired into `ai/tool_loop.py`'s `run_tool_loop()`** — confirmed to be
+the single choke point for every tool call in the app before wiring
+anything: both `ai/conversation.py`'s single-agent path and
+`agents/coordinator.py`'s executor rounds call it (it was originally
+extracted from `ConversationManager` specifically so the Coordinator
+could reuse the exact same logic instead of duplicating it). It gained a
+new required `tool_call_history: ToolCallHistory` parameter, and records
+**both** branches of the existing `if safety_level
+.requires_confirmation:` split — the immediately-executed branch (where
+`conversation.tool_call` already published) and the branch that creates
+a `PendingAction` — so the log is a complete record regardless of
+whether a call ran immediately or waited for approval, not split across
+two tables a future detection pass would need to join.
+`ConversationManager` and `AgentCoordinator` both gained a matching
+constructor parameter (same pattern as their existing `pending_actions`
+parameter) threaded through to their `run_tool_loop(...)` calls;
+`agents/factory.py` and `main.py`'s `build_container` construct one
+`ToolCallHistory` and thread it to both.
+
+**`GET /api/skills/history`** (new `api/routes/skills.py`, new
+`ToolCallLogOut`/list schema) exists so this slice is verifiable
+end-to-end and so the next Phase 7 slice has something to build against
+immediately. **Deliberately no `SidePanel` section yet** — this is
+genuinely infrastructure, matching Phase 6's pattern of verifying the
+data model is right before building UI on top of it (e.g. slice 5's
+structured collectors existed before its panel).
+
+**Existing-test blast radius**: adding a new required constructor
+parameter to `ConversationManager`/`AgentCoordinator`/`run_tool_loop`
+touched every test file that constructs them directly (`test_agent_
+coordinator.py`, `test_api_agent_events.py`, `test_conversation_
+confirmation.py`, `test_mcp_conversation_integration.py`,
+`test_tool_loop.py`, plus the shared `conftest.py` fixtures) — a wide
+but mechanical change, since `ToolCallHistory.record()` is a pure side
+effect with no bearing on any existing assertion; confirmed by running
+the full suite before and after and seeing the same tests pass, just
+with the new parameter threaded through.
+
+**Live-verified against the real backend**, not just the test suite: a
+real chat turn asking the time produced a real `get_current_datetime`
+entry in `GET /api/skills/history` with `required_confirmation: false`;
+a real chat turn asking to run a shell command produced a real `HIGH`-
+safety `run_shell_command` entry with `required_confirmation: true`,
+which was then approved through the real `/api/actions/{id}/approve`
+flow and executed for real (confirmed via its actual `dir` output).
+Full backend suite (328 tests) and `ruff` clean.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
