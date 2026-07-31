@@ -1869,6 +1869,191 @@ build (`npm run build`) served through `bruce-serve` itself, confirming
 both the entrypoint and the built bundle behave identically to dev.
 Full backend suite (375 tests) and `ruff` clean.
 
+## Docker container (Phase 8 slice 2)
+
+The roadmap originally described Phase 8 as every major component
+(gateway, LLM, speech, vision, memory, RAG, automation, plugins, GUI
+backend) becoming an independently restartable Docker service. Research
+before writing this slice found that vision conflicts with what Bruce
+actually is, on two independent counts:
+
+1. **There's no in-process model server to split out.** Bruce is one
+   Python process today. `voice_loop`/`vision_loop`/`file_index_loop`
+   are in-process `asyncio.Task`s started from `lifespan()`
+   (`main.py`), not separate services. All LLM/embedding/vision
+   inference is already fully external — `ai/providers/ollama_provider.py`
+   and `memory/vector_store.py`'s `OllamaEmbeddingFunction` both talk to
+   a separately-running Ollama server purely over HTTP; Bruce never
+   starts, stops, or manages that process.
+2. **The plugins that make Bruce JARVIS-like are categorically
+   Windows-only, not a config problem.** `desktop_plugin.py` (window/
+   clipboard/volume/brightness/notifications via `pywin32`/`pycaw`/
+   `screen-brightness-control`/`winotify`), `screen_plugin.py` +
+   `vision/pipeline.py` (real screen capture via `mss` + focused-window
+   detection via `win32gui`), and `terminal_plugin.py` (shells out to
+   `powershell`/`cmd`/`wsl.exe` by name) all need Win32/COM/GDI APIs or
+   a real interactive desktop session that a Linux container simply
+   doesn't have. Voice needs a real microphone (`sounddevice`/
+   PortAudio), which a bare container doesn't have either.
+
+Given this, the scope chosen (over dropping Docker from the roadmap
+entirely, or attempting full containerization anyway) is a **headless/
+chat-only container mode**: one genuinely portable Docker Compose
+service running chat + memory/RAG + skills + the 8 OS-independent
+plugins, with desktop/screen/terminal/voice/vision staying exactly as
+they are, running natively on the Windows host. This is a new
+deployment *option* alongside `bruce-serve`, not a replacement for it.
+
+### The real blocker: eager imports, not just a reduced plugin list
+
+The first assumption — "just exclude `desktop`/`screen`/`terminal`
+from `settings.plugins.enabled`" — turned out not to be sufficient.
+Deeper research found three separate eager-import problems that would
+each independently crash the app on Linux before any `enabled`-list
+logic ever ran:
+
+- **`plugins/manager.py`** imported all 11 builtin plugin *modules* at
+  its own top level (`from bruce.plugins.builtin.desktop_plugin import
+  DesktopPlugin`, ×11), regardless of what `enabled` contained.
+  `desktop_plugin.py`'s own top-level `import pycaw` / `from winotify
+  import Notification` / `import win32gui` therefore executed the
+  instant `bruce.plugins.manager` was imported — which `main.py` does
+  unconditionally.
+- **`plugins/sandbox.py`** (Windows Job Object process confinement, used
+  by every subprocess-spawning tool) had an unconditional top-level
+  `import win32api` / `win32con` / `win32job`, with no platform guard
+  anywhere in the file. Since `terminal_plugin.py`, `repo_plugin.py`,
+  **and** `system_info_plugin.py` all import from `sandbox.py` at their
+  own top level, this broke even plugins we explicitly want to keep
+  headless (`repo`, `system_info`) — neither imports anything
+  Windows-specific itself, but transitively pulling in `sandbox.py`
+  crashed on Linux regardless, since `pywin32` has no Linux wheel at
+  all (a hard `ModuleNotFoundError`, not a runtime failure).
+- **`voice/factory.py`** and **`vision/factory.py`** imported their
+  entire pipeline stacks (`voice/audio_io.py` → `sounddevice`;
+  `vision/pipeline.py` → `win32gui`, plus transitively
+  `desktop_plugin`/`screen_plugin`) at *module* top level — despite
+  `voice/factory.py`'s own docstring already claiming this was
+  deferred ("invoked lazily... without paying the model-loading cost at
+  server startup when `voice.enabled` is false"). That claim was true
+  for *construction* but not for the *import*: `main.py`'s own
+  top-level `from bruce.voice.factory import build_voice_loop` /
+  `from bruce.vision.factory import build_vision_loop` already dragged
+  in `sounddevice`/`win32gui` before `lifespan()`'s `if
+  settings.voice.enabled:` guard ever ran.
+
+**The fix in each case makes disabled subsystems genuinely lazy — a
+real improvement independent of Docker, not a container-only hack**,
+since `voice`/`vision` are disabled by default even on Windows:
+
+- `plugins/manager.py`'s `_BUILTIN_REGISTRY` now maps each key to a
+  `(module_path, class_name)` string pair instead of an imported class;
+  `load_enabled()` resolves each requested key via
+  `importlib.import_module(module_path)` only for keys actually present
+  in `enabled`. On Windows with the full 11-plugin `default.yaml` list,
+  behavior is unchanged — every plugin still loads, just via
+  `importlib` instead of a static `import` statement.
+- `plugins/sandbox.py` guards the `win32api`/`win32con`/`win32job`
+  import behind `if sys.platform == "win32":` (else assigning `None`),
+  and seeds `_job_objects_available = sys.platform == "win32"` instead
+  of always `True`. This reuses the module's **existing** fallback
+  mechanism — `_job_objects_available` was already designed to flip
+  `False` and degrade to a plain `asyncio.create_subprocess_exec` if
+  Job Object setup failed at runtime (a constrained parent environment);
+  seeding it `False` from the start on non-Windows platforms is the
+  same code path, not a new one. A documented trade-off: outside
+  Windows, a container's own process/namespace isolation is the
+  confinement boundary instead of a Job Object.
+- `voice/factory.py`/`vision/factory.py` moved their pipeline-stack
+  imports from module top level into the body of
+  `build_voice_loop()`/`build_vision_loop()` themselves — making both
+  docstrings' claims true for the first time, on every platform, not
+  just inside a container.
+
+### Dockerfile, docker-compose.yml
+
+`pyproject.toml`'s 4 Windows-only packages (`pywin32`, `pycaw`,
+`screen-brightness-control`, `winotify`) gained `; sys_platform ==
+'win32'` PEP 508 markers — standard pip/hatchling behavior, no custom
+logic, so they're simply skipped when installing on Linux.
+
+`Dockerfile` is `python:3.11-slim` + `git` (for `repo_plugin`'s
+read-only git calls) + `pip install -e .` — **editable, not a real
+wheel install**. This is a genuine finding from the first verification
+attempt: `core/config.py`'s `PROJECT_ROOT = Path(__file__).resolve()
+.parents[3]` assumes `main.py` lives at `<root>/src/bruce/main.py`,
+which is only true for an editable install (the package stays at the
+copied source tree). A real `pip install .` instead puts `main.py`
+under `site-packages/bruce/`, silently breaking `PROJECT_ROOT` — and
+with it `config/default.yaml` and `web/static` resolution — with no
+volume or source-layout change able to fix it from outside. This
+surfaced immediately as a real `RuntimeError: Directory
+'.../site-packages/src/bruce/web/static' does not exist` on the first
+`docker compose up`, fixed by switching to `-e`. The already-committed,
+prebuilt `src/bruce/web/static/` bundle (no gitignored build directory
+— see the Frontend section above) means no Node build stage is needed
+in the image at all.
+
+`docker-compose.yml` defines one `bruce` service: `build: .`, a
+`./data:/app/data` volume (the single directory `core/config.py`'s
+`settings.data_dir`/`sqlite_url`/`chroma_path`/etc. all resolve
+under), and an `environment:` block setting `BRUCE_SERVER__HOST=0.0.0.0`,
+a required `BRUCE_SERVER__API_TOKEN` (Compose's `${VAR:?message}`
+syntax refuses to start without one — set via a local, gitignored
+`.env`), `BRUCE_LLM__BASE_URL=http://host.docker.internal:11434`, and
+`BRUCE_PLUGINS__ENABLED='["datetime","system_info","file_ops","repo",
+"search","mcp","web","news"]'` (pydantic-settings' existing JSON-array
+env-var parsing for list-typed settings, no new config-loading
+mechanism). **Ollama itself is not containerized** — it keeps running
+natively on the Windows host (already has GPU access) and is reached
+via Docker Desktop's built-in `host.docker.internal` DNS name, avoiding
+an entire GPU-passthrough side-quest for a container that has no
+in-process GPU use anyway (the one in-process GPU consumer, faster-whisper
+STT, is part of `voice`, which stays disabled headless).
+`BRUCE_SERVER__API_TOKEN` being mandatory here is exactly Phase 8 slice
+1's own `lifespan()` guard doing its job: `0.0.0.0` inside the
+container is required for Docker's port mapping to work at all, so the
+non-loopback-without-a-token refusal fires by design, not by accident.
+
+### New regression test
+
+`tests/test_plugin_manager_lazy_imports.py` runs a small script in a
+**subprocess** (`subprocess.run([sys.executable, "-c", ...])`) — not
+in-process — since other tests in the same suite run may have already
+imported `desktop_plugin`, which would make an in-process
+`sys.modules` check unreliable/order-dependent. It constructs a
+`PluginManager` with only `["datetime", "system_info", "file_ops"]`
+enabled, awaits `load_enabled()`, then asserts
+`"bruce.plugins.builtin.desktop_plugin"` / `screen_plugin` /
+`terminal_plugin` are **not** in `sys.modules` — the concrete guard
+against silently regressing back to eager imports later, protecting
+exactly the invariant the whole container mode depends on.
+
+### Live-verified with a real Docker build and run
+
+Docker Desktop was confirmed installed and running before committing
+to this plan (not assumed). `docker compose build` succeeded cleanly —
+no `pywin32`/`pycaw`/`screen-brightness-control`/`winotify` appeared in
+the installed package list, no compiler/wheel errors. `docker compose
+up` logs showed a clean startup with exactly the 8 headless plugins
+loaded (`datetime`, `system_info`, `file_ops`, `repo`, `search`, `mcp`,
+`web`, `news`) and no traceback. `curl` against the running container
+confirmed `/api/health` 401s without the token and returns real JSON
+with it, matching Phase 8 slice 1's behavior exactly; a real `POST
+/api/chat` turn returned a real reply, proving `host.docker.internal`
+connectivity to the host's Ollama actually works, not just that the
+process starts; a `git_status` skill created and run through the
+container executed cleanly (`fatal: not a git repository` — the
+*correct* answer for `/app`, which has no `.git`, and proof `sandbox.py`'s
+non-Windows fallback actually invoked a real `git` subprocess without
+crashing). `docker compose down` followed by inspecting the host's
+`./data/bruce.db` confirmed the volume mount had persisted the
+container-written skill/session data for real. Full Windows `pytest`
+suite (376 tests, including the new regression test) and `ruff` clean
+throughout — the manager/sandbox/factory changes are refactors of
+*when* imports happen, not new behavior, so Windows behavior is
+provably unchanged.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

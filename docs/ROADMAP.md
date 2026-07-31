@@ -580,3 +580,49 @@ blocks until unlocked, and a real `automation.action_resolved` event
 delivered live over the authenticated `/ws/action-events?token=...`
 connection rendered as a real pending-action card), and the production
 build served through `bruce-serve`.
+
+**Slice 2 (done): headless/chat-only Docker container.** The roadmap's
+original "every major component as an independently restartable Docker
+service" vision turned out to conflict with what Bruce actually is:
+one Python process (voice/vision/search are in-process `asyncio.Task`s,
+not separate services, and LLM/embedding/vision inference is already
+fully external over HTTP to a separately-run Ollama — there's no
+in-process model server to split out), and the plugins that make it
+JARVIS-like — `desktop_plugin.py` (window/clipboard/volume/brightness/
+notifications via `pywin32`/`pycaw`/`screen-brightness-control`/
+`winotify`), `screen_plugin.py`/`vision/pipeline.py` (real screen
+capture via `mss` + focused-window detection via `win32gui`), and
+`terminal_plugin.py` (`powershell`/`cmd`/`wsl.exe` by name) — are all
+Win32/COM/GDI or real-desktop-session dependent, with no Linux
+equivalent. Voice needs a real microphone, which a bare container
+doesn't have either. Rather than drop Docker from the roadmap or force
+a doomed full containerization attempt, the chosen scope is a **headless/
+chat-only container mode**: one genuinely portable service running
+chat + memory/RAG + skills + the 8 OS-independent plugins (`datetime`,
+`system_info`, `file_ops`, `repo`, `search`, `mcp`, `web`, `news`),
+with desktop/screen/terminal/voice/vision staying exactly as they are,
+native on the Windows host — a new deployment *option*, not a
+replacement for `bruce-serve`.
+
+Getting there needed real code fixes, not just a Dockerfile:
+`plugins/manager.py` imported all 11 builtin plugin modules eagerly at
+its own top level regardless of `settings.plugins.enabled`, so
+`desktop_plugin`'s Windows-only imports executed the instant the app
+started; `plugins/sandbox.py`'s Job-Object confinement had an
+unconditional `pywin32` import with no platform guard, breaking even
+`repo_plugin`/`system_info_plugin` (which don't themselves use
+anything Windows-specific) purely at import time; `voice/factory.py`/
+`vision/factory.py` imported their entire pipeline stacks at module
+top level despite their own docstrings claiming this was already
+deferred. All three are now genuinely lazy — a real fix independent of
+Docker, not a container-only hack. New `Dockerfile` (editable install,
+since `PROJECT_ROOT`'s path math assumes the `src/bruce/` layout a real
+wheel install breaks), `docker-compose.yml` (points at the host's own
+already-running Ollama via `host.docker.internal`, not a containerized
+one), `.dockerignore`, and a new regression test
+(`test_plugin_manager_lazy_imports.py`) guarding the exact invariant
+this depends on. Live-verified with a real `docker compose build`/`up`:
+clean startup with exactly the 8 headless plugins, correct auth gating,
+a real chat reply through `host.docker.internal` to the host's Ollama,
+a real `git`-backed `repo_plugin` tool call executing cleanly, and data
+volume persistence confirmed after `docker compose down`.
