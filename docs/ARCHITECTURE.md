@@ -997,6 +997,67 @@ build (`npm run build`, overwriting `web/static/` again — safe this time
 since slice 1's commits are an established baseline) was reloaded through
 the real `uvicorn` backend and rendered identically to the dev server.
 
+### Slice 3: avatar state system
+
+The avatar was wired to the state signals that already existed rather
+than inventing new ones. `hooks/useVoiceEvents.ts`'s `VoiceState`
+(`'idle' | 'listening' | 'thinking' | 'speaking' | 'error' | 'off'`) is
+authoritative whenever voice is enabled — it's already driven live by the
+real voice pipeline over `/api/ws/voice-events` and already consumed by
+`VoicePill`. In text-only mode (voice disabled, the default), the only
+real-time signal is `useChat`'s `sending` boolean, already used for the
+topbar status dot's `.busy` class — it maps to `thinking` while a chat
+request is in flight, `idle` otherwise; text mode structurally can never
+reach `listening` or `speaking` since there's no mic or TTS output
+driving it. `App.tsx`'s `deriveAvatarState(voiceStatus, sending)` merges
+the two (voice state wins whenever voice is enabled) and passes the
+result down through `Scene` to `AvatarCore` as a new required `state`
+prop. `useVoiceEvents.ts` also exports `AvatarState = Exclude<VoiceState,
+'off'>` — the avatar always shows some idle presence, so `'off'` never
+reaches it (mapped to `'idle'` in the derivation).
+
+**Color palette reused, not invented**: `index.css` already assigns each
+voice state a color via the voice-pill dot
+(`.voice-pill.<state> .voice-pill-dot`) — idle `#5bffb0` green, listening
+`--accent` `#5b8cff` blue, thinking `#ffb75b` orange, speaking `#b75bff`
+purple, error `#ff5b6e` red. `AvatarCore`'s `STATE_STYLE` table reuses
+these exact hex values, plus a per-state `distort` amount, distort
+`speed`, and ring rotation speed. This is a real, deliberate visual
+change from slice 2 (which was always blue): idle is now green matching
+the pill, and blue means listening.
+
+Two different update mechanisms, chosen for what actually needed
+smoothing versus what didn't: **color** (core material's `color` and
+`emissive`, the ring materials', and the point light's) is lerped toward
+the target every frame via a `useFrame` callback and a persistent
+`useRef<Color>` — an instant hex swap on a state transition would read as
+a flat pop, so this settles smoothly instead. **`distort` and `speed`**
+are passed as ordinary reactive JSX props reading `STATE_STYLE[state]`
+directly — no lerping needed, since a rate change on an already-
+continuous rotation/wobble doesn't produce the same jarring pop a color
+snap would, and it's simpler. This split wasn't just a style choice:
+`MeshDistortMaterial`'s `speed` prop (drei) isn't a settable property on
+the underlying `DistortMaterialImpl` class at all — it's a closure value
+drei's own wrapper component reads inside its *own* internal `useFrame`
+to advance the shader's time uniform — so it can only be driven
+reactively through props, not imperatively through a ref. `distort` *is*
+a real settable class property (could have gone either way) but was kept
+as a reactive prop too, for consistency with `speed` rather than splitting
+the two update mechanisms across sibling values.
+
+**Deliberate, documented gap**: chat-bubble errors (`useChat`'s
+`onAssistantError`, rendered as `.bubble.error`) do not turn the avatar
+red in this slice. That's a second, transient signal layered on top of
+the voice-state one — a real, separate addition, not silently dropped,
+left for later if wanted.
+
+Live-verified against the real backend: sending a chat message in
+text-only mode visibly turned the core orange (thinking) while streaming
+and settled back to green (idle) on completion; enabling voice showed
+the core matching the voice pill's idle green exactly; no console
+errors; the production build rendered identically through the real
+`uvicorn` backend.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

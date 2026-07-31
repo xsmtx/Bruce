@@ -312,6 +312,26 @@ actually running (ring rotation and core shape changed between two
 screenshots taken seconds apart, not just a static frame), no console
 errors, production build renders identically through the real backend.
 
+**Slice 3 (done): avatar state system.** `App.tsx`'s `deriveAvatarState()`
+merges the two state signals that already existed — `useVoiceEvents`'s
+`VoiceState` (authoritative when voice is enabled) and `useChat`'s
+`sending` boolean (text-only mode's only signal: `thinking` while a
+request is in flight, `idle` otherwise; text mode can never reach
+`listening`/`speaking`) — and passes the result down through `Scene` to
+`AvatarCore`. Colors are reused from the voice pill's existing per-state
+palette (`index.css`), not invented — same state, same color everywhere,
+which does mean the core's resting color changed from slice 2's blue to
+green (matching the pill's idle color; blue is now `listening`). Core
+color/emissive/point-light are lerped toward the target each frame
+rather than snapped, avoiding a jarring pop; distort amount and rotation
+speed change reactively with state. **Known, deliberate gap**: chat-
+bubble errors don't turn the avatar red yet — only the voice-state/
+`sending` signals are wired, not a separate transient error signal.
+Live-verified: text-mode chat visibly turned the core orange while
+streaming and settled back to green on completion; voice-mode idle state
+matched the voice pill exactly; no console errors; production build
+renders identically through the real backend.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry
