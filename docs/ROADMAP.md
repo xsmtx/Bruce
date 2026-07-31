@@ -403,6 +403,27 @@ correctly, clearing once the turn finished — and confirmed the default
 disabled config renders the honest "disabled" message in both dev and
 production builds.
 
+**Slice 7 (done): microphone level meter.** The last "system panels"
+item, and the one flagged from the start as needing genuine new DSP
+work — `voice/audio_io.py` captured raw frames but computed no RMS/
+level anywhere. `voice/dsp.py`'s new `compute_level()` is a pure,
+dB-mapped RMS function (-60dBFS..0dBFS → 0..1 — a raw linear bar would
+look almost always-empty at normal speech RMS). `VoiceLoop` computes/
+throttles (~10Hz)/publishes a new `voice.mic_level` event from **both**
+frame-consuming loops — `_run()` (idle/listening) and
+`_monitor_barge_in()` (speaking, when barge-in enabled) — deliberately
+including the barge-in path so the meter doesn't go visibly frozen every
+time Bruce talks. Computed from the raw pre-AGC frame, since AGC's job
+is to flatten level variation before STT/VAD see it. No new WS route —
+rides the existing `/api/ws/voice-events` channel.
+`hooks/useVoiceEvents.ts`'s already-open WS connection gets one more
+message branch; `components/MicLevelPanel.tsx` is a fifth `SidePanel`
+section, and the only push-driven one (not polled — a level meter needs
+push updates to look alive). Live-verified against the real voice
+pipeline with a real microphone (not synthetic test frames): watched the
+level genuinely fluctuate with real ambient room noise in both the dev
+server and the production build.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry

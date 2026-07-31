@@ -1291,6 +1291,93 @@ renders "Multi-agent Coordinator disabled." correctly in both the dev
 server and the production build. No console errors; full backend suite
 (312 tests) and `ruff` clean.
 
+### Slice 7: microphone level meter
+
+The last "system panels" item, and the only one flagged from the start
+(before slice 4's scoping research) as needing genuine new DSP work
+rather than a new route over data that already existed —
+`voice/audio_io.py` captures raw mic frames but computed no RMS/level/
+amplitude anywhere.
+
+**`voice/dsp.py`'s `compute_level(frame, floor_db=-60.0)`** is a pure
+function with no hardware/model dependency, matching this module's
+existing testability convention (AGC, noise suppression, echo
+cancellation are all pure too): RMS → dB → clip `(db - floor_db) /
+-floor_db` to `[0, 1]`. dB-mapped rather than raw linear RMS
+deliberately — typical speech RMS in a `[-1, 1]` float signal is only a
+few percent of full scale, so a linear 0-1 bar would look almost
+permanently empty except on loud peaks; mapping roughly -60dBFS..0dBFS
+to 0..1 is how real level meters render and actually looks alive at
+normal speaking volume.
+
+**`VoiceLoop` computes, throttles, and publishes from both places that
+already consume mic frames**: `_run()`'s main loop (covers `IDLE`/
+`LISTENING`) and `_monitor_barge_in()` (covers `SPEAKING`, when
+`barge_in_enabled`). A shared `_maybe_publish_level()` helper does the
+work — throttled to roughly 10Hz
+(`round(100.0 / self._frame_ms)` frames, frame-duration-based rather
+than a hardcoded frame count so it stays correct if `frame_samples`/
+`sample_rate` config ever changes; publishing on every single ~32ms
+frame would be needless WS/render churn for a simple bar meter) — and
+**computed from the raw pre-AGC frame**, not the AGC-processed one:
+AGC's entire job is to flatten level variation before STT/VAD see it,
+so measuring the post-AGC signal would make the meter look artificially
+constant regardless of how loud or quiet the user actually is; the
+whole point of this meter is to show the real input level.
+`_monitor_barge_in()`'s inclusion was a deliberate call, not an
+afterthought — without it, the meter would go visibly frozen every time
+Bruce is talking, which reads as a bug rather than "no signal." When
+barge-in is disabled, no frames flow through that path either way
+(unchanged pre-existing behavior), so the meter simply won't update
+during `SPEAKING` in that configuration — an accepted, honest
+limitation, not worked around.
+
+**No new WS route.** `voice.mic_level` was added to
+`api/routes/voice.py`'s existing `_VOICE_TOPICS` list, which
+`/api/ws/voice-events` already relays — the same channel
+`voice.state_changed` etc. already use, and the one
+`hooks/useVoiceEvents.ts` already holds a live connection to whenever
+voice is enabled. The hook's existing `onmessage` handler gets one more
+branch, storing `micLevel` alongside `status` and returning it — not a
+second hook or a second WS connection, since this is genuinely part of
+the same voice status stream the hook already owns.
+
+**`components/MicLevelPanel.tsx`** is a fifth `SidePanel` section,
+reusing `SystemPanel`'s (slice 5) `.meter-track`/`.meter-fill` CSS for
+visual consistency. It's the **only push-driven section** — every other
+`SidePanel` addition (slices 4-6) polls only while the panel is open,
+but a level meter needs push updates to actually look alive, and
+`useVoiceEvents`'s WS connection is already open or not based on
+whether voice is enabled, independent of whether the panel happens to
+be open. Renders "Voice is off." when `voiceStatus.enabled` is false,
+matching the disabled-state message pattern established by
+`SystemPanel`/`AgentRunsPanel`.
+
+**New test coverage**: `tests/test_dsp.py` covers `compute_level()`
+directly (true silence → exactly 0.0, a full-scale tone → near 1.0, a
+quiet tone → low-but-nonzero, monotonicity between louder/quieter
+tones, output always clipped to `[0, 1]`).
+`tests/test_voice_pipeline.py`'s existing tests are unaffected —
+`voice.mic_level` isn't a topic the shared `event_collector` fixture
+subscribes to, so publishing it doesn't touch any existing assertions —
+and a new test subscribes its own dedicated collector to just that
+topic, runs the existing happy-path scenario, and confirms at least one
+`voice.mic_level` event was actually published with a valid `level`.
+
+**Live-verified with a real microphone**, deliberately not just
+synthetic test frames — the only way to genuinely confirm real audio
+produces a moving meter, since a test asserting "an event was published"
+proves the plumbing but not that real acoustic input drives it
+correctly: enabled voice against the real running pipeline and watched
+the level genuinely fluctuate with real ambient room noise (held steady
+around 9%, then jumped to 16-18% on a transient sound) in both the dev
+server and, separately, the production build served through the real
+backend. Confirmed the panel correctly shows "Voice is off." when
+disabled. No console errors; full backend suite (318 tests) and `ruff`
+clean (one pre-existing, unrelated formatting line in
+`voice/pipeline.py`, already known from earlier in the project, left
+as-is rather than reformatted as part of this change).
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
