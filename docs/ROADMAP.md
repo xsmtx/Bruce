@@ -550,3 +550,33 @@ Each major component (gateway, LLM, speech, vision, memory, RAG, automation,
 scheduler, notifications, plugins, GUI backend) becomes an independently
 restartable/updatable service via Docker Compose, with Kubernetes as a later
 option once there's an actual need for it.
+
+**Slice 1 (done): API token authentication.** Every route, including all
+four WebSocket streams, was completely open — safe only because uvicorn
+defaulted to loopback binding. Reaching Bruce from a phone/tablet needs
+binding to the LAN interface, which would otherwise expose everything
+(chat, memory, arbitrary shell-command skills) to anyone on the
+network. This is the blocking prerequisite for "reachable from other
+machines," done before any Docker/microservices work: a single shared
+bearer token (matching this project's local-first, single-user posture
+— the same spirit as Jupyter's/Home Assistant's long-lived token, not
+multi-user OAuth), off by default so the existing loopback-only dev
+workflow is fully backward compatible. HTTP routes are gated via a
+`require_token` dependency wired once in `create_app()`; each WebSocket
+route checks the token from a query param before `accept()` (browsers
+can't set headers on a WS handshake) — which required splitting each
+websocket route file's router in two, since FastAPI can't resolve an
+HTTP-shaped `Request` dependency against a websocket scope.
+`ServerConfig.host`/`.port` existed but were dead (nothing read them —
+the real bind address came only from a CLI `--port` flag); a new
+`bruce-serve` entrypoint (`main.py`'s `run()`, wired via
+`pyproject.toml`) is the first thing to actually read them, which
+matters because `lifespan()`'s new safety guard — refusing to start if
+`server.host` is non-loopback and no token is set — needs `host` to be
+the real, single source of truth for bind address. Live-verified in the
+browser across all three configurations: no token configured (behavior
+unchanged), a token configured against the dev server (`TokenGate`
+blocks until unlocked, and a real `automation.action_resolved` event
+delivered live over the authenticated `/ws/action-events?token=...`
+connection rendered as a real pending-action card), and the production
+build served through `bruce-serve`.

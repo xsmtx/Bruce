@@ -1750,6 +1750,125 @@ level already proved in slice 4. Two-click delete verified against both
 skills. No console errors introduced (one pre-existing, unrelated
 `THREE.Clock` deprecation warning observed, not touched).
 
+## Remote access & authentication (Phase 8 slice 1)
+
+Before this slice, every route — including all four WebSocket streams —
+was completely open, with no auth dependency and no middleware besides
+CORS. Safe only by accident: uvicorn defaults to loopback binding, and
+no `--host` flag was ever passed anywhere in the documented run
+commands. Reaching Bruce from a phone/tablet needs binding a network
+interface, which would otherwise expose everything (chat, memory,
+running arbitrary shell-command skills via `/api/skills/{id}/run`) to
+anyone on the LAN — so this slice adds the blocking prerequisite before
+any Docker/microservices work, deliberately not touching either.
+
+**Auth model: a single shared bearer token, off by default.** Matches
+this project's local-first, single-user posture (the same spirit as
+Jupyter's/Home Assistant's long-lived access token, not multi-user
+OAuth/sessions). `ServerConfig` (`core/config.py`) gained `api_token:
+str | None = None`, overridable via `BRUCE_SERVER__API_TOKEN` per the
+existing env convention. When unset, every route behaves exactly as
+before — the loopback-only `uvicorn bruce.main:app --reload --port
+8420` dev workflow documented in `README.md` is fully backward
+compatible.
+
+**HTTP gating**: new `api/security.py`'s `require_token(request)`
+compares the `Authorization: Bearer <token>` header against
+`settings.server.api_token` with `secrets.compare_digest`, raising 401
+on mismatch. Wired once, centrally, in `main.py`'s `create_app()` —
+every `app.include_router(..., prefix="/api")` call gained
+`dependencies=[Depends(require_token)]`, the same "wire once at the
+single choke point" precedent as `ai/tool_loop.py` for tool calls. All
+9 HTTP routers gated uniformly, including `health` — no carve-outs.
+
+**WebSocket gating required a router split.** The natural first attempt
+— applying the same `dependencies=[Depends(require_token)]` at
+`include_router()` — broke immediately: FastAPI tries to resolve router
+dependencies for websocket routes sharing that router too, and
+`require_token`'s `Request` parameter can't be satisfied in a
+websocket's ASGI scope (`TypeError: require_token() missing 1 required
+positional argument: 'request'`, caught by the new test suite before it
+ever reached a browser). The fix: each of `voice.py`, `actions.py`,
+`agents.py`, `chat.py` now exports a second `ws_router = APIRouter()`
+alongside the existing `router`, holding just that file's
+`@router.websocket(...)` handler (renamed `@ws_router.websocket(...)`).
+`main.py` includes all four `ws_router`s separately, with no auth
+`dependencies=` — because browsers can't set custom headers on a
+WebSocket handshake anyway, each handler instead checks
+`websocket.query_params.get("token")` against the configured token
+*before* calling `accept()` (query params are available on the ASGI
+scope pre-accept), closing with code 1008 on a mismatch. This is an
+identical 5-line insertion repeated across all four handlers —
+deliberately not factored into a shared wrapper, since each handler's
+surrounding control flow (different topic lists, `chat.py`'s
+receive-loop shape) differs enough that a wrapper would need to thread
+the "what happens after accept" callback through anyway.
+
+**`ServerConfig.host`/`.port` went from dead to load-bearing.** They
+existed before this slice but nothing read them — the real bind address
+came only from a `--port 8420` CLI flag (host was always uvicorn's own
+default). A new `run()` function in `main.py` (`uvicorn.run("bruce.main
+:app", host=settings.server.host, port=settings.server.port)`), exposed
+as the `bruce-serve` console script via `pyproject.toml`'s
+`[project.scripts]`, is the first code path to actually use them. This
+matters beyond convenience: `lifespan()` gained a safety guard —
+raising `RuntimeError` at startup if `settings.server.host` is
+non-loopback (`127.0.0.1`/`localhost`/`::1`) and `api_token` is unset —
+and that guard is only meaningful if `settings.server.host` reflects
+the *real* bind address. **Documented, accepted caveat**: someone can
+still bypass the guard entirely with a raw `uvicorn bruce.main:app
+--host 0.0.0.0` CLI flag, which the app has no way to observe from
+inside itself; there's no reliable way to introspect a parent process's
+argv, so this isn't patched around — `README.md`'s new "Remote access"
+section just says to use `bruce-serve`, not the raw flag, for LAN
+access.
+
+**Frontend**: new `hooks/apiFetch.ts` wraps `fetch`, attaching
+`Authorization: Bearer <token>` from `localStorage`'s `bruce_api_token`
+when present, and invoking a registered callback on any 401 response.
+All 14 `fetch(` call sites across 8 hooks (`useChat`, `useMemoryFacts`,
+`usePlugins`, `useSystemStatus`, `useAgentRuns`, `useSkills`,
+`useActionEvents`, `useVoiceEvents`) plus `App.tsx`'s own health check
+switched to `apiFetch(` — mechanical, wide-but-shallow, the same
+category of change as Phase 7 slice 1's `tool_call_history` threading.
+New `hooks/wsUrl.ts` extracts the `wsUrl()` helper that
+`useVoiceEvents.ts`/`useActionEvents.ts`/`useAgentEvents.ts` each
+duplicated verbatim before this slice — since all three needed the
+identical new behavior (append `?token=` when a token is stored), this
+was the natural point to deduplicate rather than edit the same logic
+three times again. New `components/TokenGate.tsx` is a full-screen
+overlay shown when `App.tsx`'s `authRequired` state (flipped by
+`apiFetch`'s 401 callback, registered once via `setUnauthorizedHandler`)
+is true: a single input storing the entered token to `localStorage` and
+reloading the page. On the existing loopback-only dev setup with no
+token configured, the backend never returns 401, so `TokenGate` simply
+never renders — zero behavior change for that workflow.
+
+**New `tests/test_api_auth.py`** (10 tests, following the existing
+`client`-fixture-per-config style from `test_api_skills.py`): backward
+compatibility with no token configured; 401 on missing/wrong header,
+200 on the correct one; the same three cases over
+`client.websocket_connect` for `/ws/voice-events` (missing/wrong token
+raises `WebSocketDisconnect` from the failed handshake, correct token
+connects normally); and the `lifespan()` guard itself — building the
+app with a non-loopback host and no token raises `RuntimeError` before
+startup completes, while the same host with a token configured starts
+and serves normally.
+
+**Live-verified against the real backend in all three configurations**:
+no token configured (unchanged from before — confirmed via both HTTP
+and a WS connection); a token configured against the Vite dev server
+(fresh page load with no stored token showed `TokenGate`; submitting
+the correct token unlocked the app; a real `automation.action_resolved`
+event — triggered by approving a real deferred `run_shell_command`
+skill via curl — was delivered live over the authenticated
+`/ws/action-events?token=...` connection and rendered as a real
+pending-action card in the chat timeline, proving the query-param WS
+auth path end-to-end, not just the HTTP path); and the production
+build (`npm run build`) served through `bruce-serve` itself, confirming
+both the entrypoint and the built bundle behave identically to dev.
+Full backend suite (375 tests) and `ruff` clean.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
