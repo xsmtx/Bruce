@@ -8,14 +8,35 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
+from bruce.api.deps import get_container
+from bruce.api.schemas import AgentRunOut, AgentsStatusOut
 from bruce.core.di import Container
 from bruce.core.events import Event
 from bruce.core.logging import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+
+@router.get("/agents/active", response_model=AgentsStatusOut)
+async def get_active_agent_runs(container: Container = Depends(get_container)) -> AgentsStatusOut:
+    if container.agent_coordinator is None:
+        return AgentsStatusOut(enabled=False, runs=[])
+
+    runs = [
+        AgentRunOut(
+            session_id=run.session_id,
+            phase=run.phase,
+            executor=run.executor,
+            round=run.round,
+            started_at=run.started_at.isoformat(),
+            updated_at=run.updated_at.isoformat(),
+        )
+        for run in container.agent_coordinator.get_active_runs()
+    ]
+    return AgentsStatusOut(enabled=True, runs=runs)
 
 
 @router.websocket("/ws/agent-events")

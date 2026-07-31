@@ -77,6 +77,20 @@ class MCPServerOut(BaseModel):
     created_at: str
 
 
+class AgentRunOut(BaseModel):
+    session_id: str
+    phase: str
+    executor: str | None
+    round: int | None
+    started_at: str
+    updated_at: str
+
+
+class AgentsStatusOut(BaseModel):
+    enabled: bool
+    runs: list[AgentRunOut]
+
+
 class PendingActionOut(BaseModel):
     id: str
     session_id: str

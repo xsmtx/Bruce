@@ -67,6 +67,21 @@ export interface SystemStatus {
   gpu_temp_c: number | null
 }
 
+// Mirrors api/schemas.py's AgentRunOut / AgentsStatusOut.
+export interface AgentRun {
+  session_id: string
+  phase: 'architect' | 'planning' | 'executing' | 'reviewing' | 'security'
+  executor: string | null
+  round: number | null
+  started_at: string
+  updated_at: string
+}
+
+export interface AgentsStatus {
+  enabled: boolean
+  runs: AgentRun[]
+}
+
 // A single ordered timeline: chat bubbles, pending-action cards, and
 // agent-event cards all interleave chronologically in one scrolling
 // transcript, same as the original app.js appended everything into one

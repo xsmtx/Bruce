@@ -563,3 +563,153 @@ async def test_conversation_manager_falls_back_when_coordinator_raises(
     chunks = [c async for c in conversation.stream_reply("s1", "do something complicated please")]
 
     assert "".join(chunks)  # non-empty — the turn still produced a reply
+
+
+# --- Active-run registry (slice 6): AgentCoordinator.get_active_runs() ---
+
+
+async def test_registry_empty_before_run(plugin_manager, pending, make_queued_stub_provider):
+    provider = make_queued_stub_provider(responses=[_NO_SECURITY_ARCHITECT])
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus())
+
+    assert coordinator.get_active_runs() == []
+
+
+async def test_registry_populated_mid_run_and_cleared_on_normal_completion(
+    plugin_manager, sqlite_store, make_queued_stub_provider
+):
+    """Wraps the provider to snapshot the registry's phases right after each
+    chat() call returns -- proves the registry actually updates through the
+    real phase transitions during a run, not just that it's empty before
+    and after (which a no-op implementation could also satisfy)."""
+    bus = EventBus()
+    inner = make_queued_stub_provider(
+        responses=[
+            _NO_SECURITY_ARCHITECT,  # Architect
+            AssistantMessage(content="1. Get the current time.", tool_calls=[]),  # Planner
+            AssistantMessage(
+                content="",
+                tool_calls=[ToolCallRequest(id="0", name="get_current_datetime", arguments={})],
+            ),  # Coder round 0
+            AssistantMessage(content="Done, got the time.", tool_calls=[]),  # Coder round 1
+            AssistantMessage(content="I fetched the time.", tool_calls=[]),  # coder summary
+            AssistantMessage(content="PASS\nLooks correct.", tool_calls=[]),  # Reviewer
+        ],
+        final_reply="Here's the current time you asked for.",
+    )
+    coordinator_holder: dict[str, AgentCoordinator] = {}
+    phase_snapshots: list[list[str]] = []
+
+    class _SnapshotProvider:
+        async def chat(self, messages, *, temperature=0.7, tools=None):
+            result = await inner.chat(messages, temperature=temperature, tools=tools)
+            phase_snapshots.append(
+                [run.phase for run in coordinator_holder["coordinator"].get_active_runs()]
+            )
+            return result
+
+        async def stream_chat(self, messages, *, temperature=0.7):
+            async for chunk in inner.stream_chat(messages, temperature=temperature):
+                yield chunk
+
+        async def list_models(self):
+            return await inner.list_models()
+
+    pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
+    coordinator = AgentCoordinator(_SnapshotProvider(), plugin_manager, pending_mgr, bus)
+    coordinator_holder["coordinator"] = coordinator
+    base_messages = [ChatMessage(role="user", content="what time is it, tell me now please")]
+
+    assert coordinator.get_active_runs() == []
+
+    chunks = [
+        c async for c in coordinator.run("s1", "what time is it, tell me now please", base_messages)
+    ]
+
+    assert "".join(chunks).strip() == "Here's the current time you asked for."
+    all_phases_seen = {phase for snapshot in phase_snapshots for phase in snapshot}
+    assert "architect" in all_phases_seen
+    assert "planning" in all_phases_seen
+    assert "executing" in all_phases_seen
+    assert "reviewing" in all_phases_seen
+    # Every snapshot has exactly one entry for this session -- never zero
+    # (registry populated too late) or more than one (a leaked duplicate).
+    assert all(len(snapshot) == 1 for snapshot in phase_snapshots)
+    assert coordinator.get_active_runs() == []  # cleared once the run finished
+
+
+async def test_registry_cleared_when_run_defers_on_confirmation(
+    plugin_manager, sqlite_store, tmp_path, make_queued_stub_provider
+):
+    scratch = tmp_path / "scratch.txt"
+    scratch.write_text("do not delete")
+    bus = EventBus()
+    pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
+    provider = make_queued_stub_provider(
+        responses=[
+            _NO_SECURITY_ARCHITECT,
+            AssistantMessage(content="1. Delete the scratch file.", tool_calls=[]),
+            AssistantMessage(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(id="0", name="delete_file", arguments={"path": str(scratch)})
+                ],
+            ),
+        ],
+        final_reply="I need your approval before I can delete the file.",
+    )
+    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus, max_review_rounds=2)
+    base_messages = [ChatMessage(role="user", content="please delete the scratch file for me")]
+
+    [c async for c in coordinator.run("s1", "please delete the scratch file for me", base_messages)]
+
+    assert coordinator.get_active_runs() == []
+
+
+async def test_registry_cleared_after_round_cap_exhausted(
+    plugin_manager, pending, make_queued_stub_provider
+):
+    bus = EventBus()
+    provider = make_queued_stub_provider(
+        responses=[
+            _NO_SECURITY_ARCHITECT,
+            AssistantMessage(content="1. Do the thing.", tool_calls=[]),
+            AssistantMessage(content="Attempt 1 done.", tool_calls=[]),
+            AssistantMessage(content="FAIL: not good enough", tool_calls=[]),
+            AssistantMessage(content="Attempt 2 done.", tool_calls=[]),
+            AssistantMessage(content="FAIL: still not good enough", tool_calls=[]),
+        ],
+        final_reply="I tried twice but couldn't get it fully right.",
+    )
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, bus, max_review_rounds=2)
+    base_messages = [ChatMessage(role="user", content="do a complicated multi-step thing please")]
+
+    [
+        c
+        async for c in coordinator.run(
+            "s1", "do a complicated multi-step thing please", base_messages
+        )
+    ]
+
+    assert coordinator.get_active_runs() == []
+
+
+async def test_registry_cleared_when_run_raises(plugin_manager, pending):
+    class _RaisingProvider:
+        async def chat(self, messages, *, temperature=0.7, tools=None):
+            raise RuntimeError("boom")
+
+        async def stream_chat(self, messages, *, temperature=0.7):
+            raise RuntimeError("boom")
+            yield ""  # pragma: no cover - makes this an async generator
+
+        async def list_models(self):
+            return []
+
+    coordinator = AgentCoordinator(_RaisingProvider(), plugin_manager, pending, EventBus())
+    base_messages = [ChatMessage(role="user", content="do something please")]
+
+    with pytest.raises(RuntimeError):
+        [c async for c in coordinator.run("s1", "do something please", base_messages)]
+
+    assert coordinator.get_active_runs() == []

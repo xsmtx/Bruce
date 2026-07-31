@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from bruce.agents.roles import (
     ARCHITECT_SYSTEM_PROMPT,
@@ -81,6 +83,19 @@ def _extract_json(raw: str) -> str:
     return raw[start : end + 1]
 
 
+@dataclass
+class AgentRunStatus:
+    """A snapshot of one in-flight `AgentCoordinator.run()` call, kept only
+    for the lifetime of that call — see `AgentCoordinator._active_runs`."""
+
+    session_id: str
+    phase: str  # "architect" | "planning" | "executing" | "reviewing" | "security"
+    executor: str | None = None
+    round: int | None = None
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
 class AgentCoordinator:
     def __init__(
         self,
@@ -97,6 +112,27 @@ class AgentCoordinator:
         self._events = event_bus
         self._temperature = temperature
         self._max_review_rounds = max_review_rounds
+        self._active_runs: dict[str, AgentRunStatus] = {}
+
+    def get_active_runs(self) -> list[AgentRunStatus]:
+        return list(self._active_runs.values())
+
+    def _set_phase(
+        self, session_id: str, phase: str, *, executor: str | None = None, round_: int | None = None
+    ) -> None:
+        run = self._active_runs.get(session_id)
+        now = datetime.now(UTC)
+        if run is None:
+            self._active_runs[session_id] = AgentRunStatus(
+                session_id=session_id, phase=phase, executor=executor, round=round_, updated_at=now
+            )
+            return
+        run.phase = phase
+        run.updated_at = now
+        if executor is not None:
+            run.executor = executor
+        if round_ is not None:
+            run.round = round_
 
     async def should_handle(self, user_text: str) -> bool:
         if len(user_text.strip()) < _MIN_ROUTING_LENGTH:
@@ -125,164 +161,184 @@ class AgentCoordinator:
     async def run(
         self, session_id: str, user_text: str, base_messages: list[ChatMessage]
     ) -> AsyncIterator[str]:
-        tools = self._plugins.tool_specs()
+        # The whole body is wrapped in try/finally so the registry entry is
+        # always removed on the way out, regardless of which of `run()`'s
+        # several exit paths (normal completion, the `deferred` early-break,
+        # the round-cap `else` branch, or an exception) is taken — this is
+        # the one place that needs to know about all of them, rather than
+        # duplicating cleanup at each exit point.
+        self._set_phase(session_id, "architect")
+        try:
+            tools = self._plugins.tool_specs()
 
-        # --- Architect: pre-planning strategist, always runs once triggered ---
-        architect_response = await self._provider.chat(
-            [
-                ChatMessage(role="system", content=ARCHITECT_SYSTEM_PROMPT),
-                ChatMessage(role="user", content=user_text),
-            ],
-            temperature=self._temperature,
-        )
-        approach, security_review = parse_architect_output(architect_response.content)
-        await self._events.publish(
-            "agent.architecture_decided",
-            {"session_id": session_id, "approach": approach, "security_review": security_review},
-        )
-
-        # --- Planner: picks the executor (coder/devops/writer) + steps ---
-        plan_response = await self._provider.chat(
-            [
-                ChatMessage(role="system", content=PLANNER_SYSTEM_PROMPT),
-                ChatMessage(role="user", content=f"Chosen approach: {approach}\n\n{user_text}"),
-            ],
-            temperature=self._temperature,
-        )
-        executor, plan = parse_planner_output(plan_response.content)
-        await self._events.publish(
-            "agent.plan_created", {"session_id": session_id, "plan": plan, "executor": executor}
-        )
-        role_addendum_template = _EXECUTOR_ADDENDA[executor]
-
-        coder_messages = list(base_messages)
-        feedback: str | None = None
-        passed = False
-        coder_summary = ""
-
-        for round_index in range(self._max_review_rounds):
-            addendum = role_addendum_template.format(plan=plan)
-            if feedback:
-                addendum += CODER_REVISION_ADDENDUM.format(feedback=feedback)
-            round_messages = [*coder_messages, ChatMessage(role="system", content=addendum)]
-
-            result = await run_tool_loop(
-                provider=self._provider,
-                plugins=self._plugins,
-                pending_actions=self._pending_actions,
-                event_bus=self._events,
-                session_id=session_id,
-                messages=round_messages,
-                tools=tools,
+            # --- Architect: pre-planning strategist, always runs once triggered ---
+            architect_response = await self._provider.chat(
+                [
+                    ChatMessage(role="system", content=ARCHITECT_SYSTEM_PROMPT),
+                    ChatMessage(role="user", content=user_text),
+                ],
                 temperature=self._temperature,
-                max_rounds=_CODER_MAX_TOOL_ROUNDS,
+            )
+            approach, security_review = parse_architect_output(architect_response.content)
+            await self._events.publish(
+                "agent.architecture_decided",
+                {
+                    "session_id": session_id,
+                    "approach": approach,
+                    "security_review": security_review,
+                },
             )
 
-            if result.deferred:
-                # Same rule as the single-agent path: a confirmation-needed
-                # tool call halts all further automatic rounds. Reviewing or
-                # retrying a blocked action here would risk a second,
-                # duplicate PendingAction for the same call. `passed` stays
-                # False, which also correctly skips the Security phase below
-                # (nothing was actually reviewed and approved this turn).
-                coder_messages = result.messages
-                break
+            # --- Planner: picks the executor (coder/devops/writer) + steps ---
+            self._set_phase(session_id, "planning")
+            plan_response = await self._provider.chat(
+                [
+                    ChatMessage(role="system", content=PLANNER_SYSTEM_PROMPT),
+                    ChatMessage(role="user", content=f"Chosen approach: {approach}\n\n{user_text}"),
+                ],
+                temperature=self._temperature,
+            )
+            executor, plan = parse_planner_output(plan_response.content)
+            await self._events.publish(
+                "agent.plan_created", {"session_id": session_id, "plan": plan, "executor": executor}
+            )
+            role_addendum_template = _EXECUTOR_ADDENDA[executor]
 
-            coder_messages = result.messages
-            if result.immediate_reply is not None:
-                coder_summary = result.immediate_reply
-            else:
-                summary_response = await self._provider.chat(
-                    coder_messages, temperature=self._temperature
+            coder_messages = list(base_messages)
+            feedback: str | None = None
+            passed = False
+            coder_summary = ""
+
+            for round_index in range(self._max_review_rounds):
+                self._set_phase(session_id, "executing", executor=executor, round_=round_index)
+                addendum = role_addendum_template.format(plan=plan)
+                if feedback:
+                    addendum += CODER_REVISION_ADDENDUM.format(feedback=feedback)
+                round_messages = [*coder_messages, ChatMessage(role="system", content=addendum)]
+
+                result = await run_tool_loop(
+                    provider=self._provider,
+                    plugins=self._plugins,
+                    pending_actions=self._pending_actions,
+                    event_bus=self._events,
+                    session_id=session_id,
+                    messages=round_messages,
+                    tools=tools,
+                    temperature=self._temperature,
+                    max_rounds=_CODER_MAX_TOOL_ROUNDS,
                 )
-                coder_summary = summary_response.content
 
-            review_response = await self._provider.chat(
-                [
-                    ChatMessage(role="system", content=REVIEWER_SYSTEM_PROMPT),
-                    ChatMessage(
-                        role="user",
-                        content=(
-                            f"Original request: {user_text}\n\nPlan:\n{plan}\n\n"
-                            f"{executor.capitalize()}'s summary:\n{coder_summary}"
-                        ),
-                    ),
-                ],
-                temperature=0.0,
-            )
-            passed, comments = parse_reviewer_verdict(review_response.content)
-            await self._events.publish(
-                "agent.review_verdict",
-                {
-                    "session_id": session_id,
-                    "round": round_index,
-                    "passed": passed,
-                    "comments": comments,
-                },
-            )
-            if passed:
-                break
-            feedback = comments
-        else:
-            coder_messages = [
-                *coder_messages,
-                ChatMessage(
-                    role="user",
-                    content=(
-                        f"You've reached the review-round limit for this turn "
-                        f"({self._max_review_rounds} rounds) without a passing review. "
-                        "Give your best final answer now, and say plainly what still "
-                        "needs attention."
-                    ),
-                ),
-            ]
+                if result.deferred:
+                    # Same rule as the single-agent path: a confirmation-needed
+                    # tool call halts all further automatic rounds. Reviewing or
+                    # retrying a blocked action here would risk a second,
+                    # duplicate PendingAction for the same call. `passed` stays
+                    # False, which also correctly skips the Security phase below
+                    # (nothing was actually reviewed and approved this turn).
+                    coder_messages = result.messages
+                    break
 
-        # --- Security: conditional, once, only after a passing review ---
-        # `security_review and passed` correctly excludes both the
-        # `deferred` early-break (Reviewer never ran) and the round-cap
-        # `else` branch (Reviewer ran but never passed) — no separate
-        # check needed inside the loop for either case.
-        if security_review and passed:
-            security_response = await self._provider.chat(
-                [
-                    ChatMessage(role="system", content=SECURITY_SYSTEM_PROMPT),
-                    ChatMessage(
-                        role="user",
-                        content=(
-                            f"Original request: {user_text}\n\nPlan:\n{plan}\n\n"
-                            f"Completed work summary:\n{coder_summary}"
+                coder_messages = result.messages
+                if result.immediate_reply is not None:
+                    coder_summary = result.immediate_reply
+                else:
+                    summary_response = await self._provider.chat(
+                        coder_messages, temperature=self._temperature
+                    )
+                    coder_summary = summary_response.content
+
+                self._set_phase(session_id, "reviewing", round_=round_index)
+                review_response = await self._provider.chat(
+                    [
+                        ChatMessage(role="system", content=REVIEWER_SYSTEM_PROMPT),
+                        ChatMessage(
+                            role="user",
+                            content=(
+                                f"Original request: {user_text}\n\nPlan:\n{plan}\n\n"
+                                f"{executor.capitalize()}'s summary:\n{coder_summary}"
+                            ),
                         ),
-                    ),
-                ],
-                temperature=0.0,
-            )
-            security_passed, security_comments = parse_reviewer_verdict(security_response.content)
-            await self._events.publish(
-                "agent.security_verdict",
-                {
-                    "session_id": session_id,
-                    "passed": security_passed,
-                    "comments": security_comments,
-                },
-            )
-            if not security_passed:
-                # Deliberately not another automatic revision round (unlike
-                # a Reviewer FAIL) — a security concern usually needs a
-                # human decision, not another autonomous attempt to
-                # silently fix it. Surfaced as an explicit caveat instead.
+                    ],
+                    temperature=0.0,
+                )
+                passed, comments = parse_reviewer_verdict(review_response.content)
+                await self._events.publish(
+                    "agent.review_verdict",
+                    {
+                        "session_id": session_id,
+                        "round": round_index,
+                        "passed": passed,
+                        "comments": comments,
+                    },
+                )
+                if passed:
+                    break
+                feedback = comments
+            else:
                 coder_messages = [
                     *coder_messages,
                     ChatMessage(
                         role="user",
                         content=(
-                            "A security review flagged a concern with this work: "
-                            f"{security_comments}\nMention this plainly to the user in "
-                            "your final answer — do not hide or minimize it."
+                            f"You've reached the review-round limit for this turn "
+                            f"({self._max_review_rounds} rounds) without a passing review. "
+                            "Give your best final answer now, and say plainly what still "
+                            "needs attention."
                         ),
                     ),
                 ]
 
-        async for chunk in self._provider.stream_chat(
-            coder_messages, temperature=self._temperature
-        ):
-            yield chunk
+            # --- Security: conditional, once, only after a passing review ---
+            # `security_review and passed` correctly excludes both the
+            # `deferred` early-break (Reviewer never ran) and the round-cap
+            # `else` branch (Reviewer ran but never passed) — no separate
+            # check needed inside the loop for either case.
+            if security_review and passed:
+                self._set_phase(session_id, "security")
+                security_response = await self._provider.chat(
+                    [
+                        ChatMessage(role="system", content=SECURITY_SYSTEM_PROMPT),
+                        ChatMessage(
+                            role="user",
+                            content=(
+                                f"Original request: {user_text}\n\nPlan:\n{plan}\n\n"
+                                f"Completed work summary:\n{coder_summary}"
+                            ),
+                        ),
+                    ],
+                    temperature=0.0,
+                )
+                security_passed, security_comments = parse_reviewer_verdict(
+                    security_response.content
+                )
+                await self._events.publish(
+                    "agent.security_verdict",
+                    {
+                        "session_id": session_id,
+                        "passed": security_passed,
+                        "comments": security_comments,
+                    },
+                )
+                if not security_passed:
+                    # Deliberately not another automatic revision round (unlike
+                    # a Reviewer FAIL) — a security concern usually needs a
+                    # human decision, not another autonomous attempt to
+                    # silently fix it. Surfaced as an explicit caveat instead.
+                    coder_messages = [
+                        *coder_messages,
+                        ChatMessage(
+                            role="user",
+                            content=(
+                                "A security review flagged a concern with this work: "
+                                f"{security_comments}\nMention this plainly to the user in "
+                                "your final answer — do not hide or minimize it."
+                            ),
+                        ),
+                    ]
+
+            async for chunk in self._provider.stream_chat(
+                coder_messages, temperature=self._temperature
+            ):
+                yield chunk
+        finally:
+            self._active_runs.pop(session_id, None)
