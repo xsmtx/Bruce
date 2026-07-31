@@ -1,14 +1,17 @@
-"""Phase 7: read access to the persistent tool-call history (slice 1) and
-repeated-sequence detection over it (slice 2). No Skill concept yet --
-this just exposes the data and the detector future Phase 7 work builds on.
+"""Phase 7: read access to the persistent tool-call history (slice 1),
+repeated-sequence detection over it (slice 2), and the Skill data model
+(slice 3) -- create/list/delete a named, safety-classified tool-call
+sequence. No execution yet, and no automatic "ask the user" trigger --
+that needs a UI/voice surface that doesn't exist yet; this is the
+storage layer a future asker will call into.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from bruce.api.deps import get_container
-from bruce.api.schemas import DetectedPatternOut, ToolCallLogOut
+from bruce.api.schemas import DetectedPatternOut, SkillCreateIn, SkillOut, ToolCallLogOut
 from bruce.core.di import Container
 from bruce.skills.detection import find_repeated_sequences
 
@@ -39,6 +42,32 @@ async def get_detected_patterns(
             tool_sequence=list(p.tool_sequence),
             occurrences=p.occurrences,
             session_ids=p.session_ids,
+            already_saved=container.skill_store.exists_for_sequence(p.tool_sequence),
         )
         for p in patterns
     ]
+
+
+@router.post("/skills", response_model=SkillOut)
+async def create_skill(body: SkillCreateIn, container: Container = Depends(get_container)) -> dict:
+    return container.skill_store.create(
+        name=body.name,
+        tool_sequence=body.tool_sequence,
+        rollback_notes=body.rollback_notes,
+        source=body.source,
+    )
+
+
+@router.get("/skills", response_model=list[SkillOut])
+async def list_skills(container: Container = Depends(get_container)) -> list[dict]:
+    return container.skill_store.list_all()
+
+
+@router.delete("/skills/{skill_id}")
+async def delete_skill(
+    skill_id: str, container: Container = Depends(get_container)
+) -> dict[str, bool]:
+    deleted = container.skill_store.delete(skill_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return {"deleted": True}

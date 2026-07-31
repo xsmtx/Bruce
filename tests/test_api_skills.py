@@ -129,3 +129,57 @@ def test_patterns_empty_when_nothing_repeats(client):
     resp = client.get("/api/skills/patterns")
     assert resp.status_code == 200
     assert resp.json() == []
+
+
+def test_skill_create_list_delete_round_trip(client):
+    create_resp = client.post(
+        "/api/skills",
+        json={"name": "check time", "tool_sequence": ["get_current_datetime"]},
+    )
+    assert create_resp.status_code == 200
+    created = create_resp.json()
+    assert created["safety_level"] == "READ_ONLY"
+    assert created["requires_confirmation"] is False
+
+    list_resp = client.get("/api/skills")
+    assert list_resp.status_code == 200
+    assert len(list_resp.json()) == 1
+    assert list_resp.json()[0]["id"] == created["id"]
+
+    delete_resp = client.delete(f"/api/skills/{created['id']}")
+    assert delete_resp.status_code == 200
+    assert delete_resp.json() == {"deleted": True}
+    assert client.get("/api/skills").json() == []
+
+
+def test_skill_delete_unknown_id_returns_404(client):
+    resp = client.delete("/api/skills/does-not-exist")
+    assert resp.status_code == 404
+
+
+def test_skill_create_rejects_empty_tool_sequence(client):
+    resp = client.post("/api/skills", json={"name": "empty", "tool_sequence": []})
+    assert resp.status_code == 422  # Pydantic min_length=1 validation
+
+
+def test_patterns_already_saved_flag_reflects_real_skill_creation(
+    client_with_repeatable_provider,
+):
+    client = client_with_repeatable_provider
+    client.post("/api/chat", json={"session_id": "s1", "message": "what time is it"})
+    client.post("/api/chat", json={"session_id": "s1", "message": "what time is it now"})
+
+    before = client.get(
+        "/api/skills/patterns", params={"sequence_length": 1, "min_occurrences": 2}
+    ).json()
+    assert before[0]["already_saved"] is False
+
+    client.post(
+        "/api/skills",
+        json={"name": "check time twice", "tool_sequence": ["get_current_datetime"]},
+    )
+
+    after = client.get(
+        "/api/skills/patterns", params={"sequence_length": 1, "min_occurrences": 2}
+    ).json()
+    assert after[0]["already_saved"] is True

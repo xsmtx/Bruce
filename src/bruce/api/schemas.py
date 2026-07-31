@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ChatRequest(BaseModel):
@@ -105,6 +105,25 @@ class DetectedPatternOut(BaseModel):
     tool_sequence: list[str]
     occurrences: int
     session_ids: list[str]
+    already_saved: bool
+
+
+class SkillCreateIn(BaseModel):
+    name: str
+    tool_sequence: list[str] = Field(min_length=1)
+    rollback_notes: str | None = None
+    source: str = "manual"
+
+
+class SkillOut(BaseModel):
+    id: str
+    name: str
+    tool_sequence: list[str]
+    safety_level: str
+    requires_confirmation: bool
+    rollback_notes: str | None
+    source: str
+    created_at: str
 
 
 class PendingActionOut(BaseModel):

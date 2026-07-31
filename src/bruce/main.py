@@ -36,6 +36,7 @@ from bruce.memory.vector_store import VectorStore
 from bruce.plugins.manager import PluginManager
 from bruce.search.factory import build_file_index_loop
 from bruce.skills.history import ToolCallHistory
+from bruce.skills.store import SkillStore
 from bruce.vision.factory import build_vision_loop
 from bruce.voice.factory import build_voice_loop
 
@@ -74,6 +75,7 @@ def build_container(settings: Settings) -> Container:
         sqlite=sqlite, plugin_manager=plugin_manager, event_bus=event_bus
     )
     tool_call_history = ToolCallHistory(sqlite=sqlite)
+    skill_store = SkillStore(sqlite=sqlite, plugin_manager=plugin_manager)
 
     seed_traits(sqlite, settings.personality)
 
@@ -102,6 +104,7 @@ def build_container(settings: Settings) -> Container:
         plugin_manager=plugin_manager,
         pending_actions=pending_actions,
         tool_call_history=tool_call_history,
+        skill_store=skill_store,
         conversation_manager=conversation_manager,
         mcp_client_manager=get_mcp_client_manager(),
         agent_coordinator=agent_coordinator,

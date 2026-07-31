@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from bruce.plugins.manager import PluginManager
     from bruce.search.indexer import FileIndexLoop
     from bruce.skills.history import ToolCallHistory
+    from bruce.skills.store import SkillStore
     from bruce.vision.pipeline import VisionLoop
     from bruce.voice.pipeline import VoiceLoop
 
@@ -36,6 +37,7 @@ class Container:
     plugin_manager: PluginManager
     pending_actions: PendingActionManager
     tool_call_history: ToolCallHistory
+    skill_store: SkillStore
     conversation_manager: ConversationManager
     mcp_client_manager: MCPClientManager
     voice_loop: VoiceLoop | None = None
