@@ -256,6 +256,42 @@ post-processing. System panels: GPU/CPU/mic/speaker monitors, running agents,
 background jobs, memory/skills/plugin viewers. Target 120fps, minimum 60fps,
 rendering never blocking inference.
 
+**Slice 1 (done): infrastructure.** `web/frontend/` is a Vite + React +
+TypeScript + React Three Fiber app. `vite.config.ts` builds straight into
+`web/static/` (`main.py`'s existing `StaticFiles` mount serves it — no
+backend changes) and proxies `/api` (including the WebSocket routes) to
+the FastAPI backend during `npm run dev`. All four features from the old
+`app.js` were ported feature-for-feature, not redesigned yet: streaming
+chat (`hooks/useChat.ts`, `AbortController`-cancellable, same
+`bruce_session_id` localStorage key), the voice pill
+(`hooks/useVoiceEvents.ts` + `components/VoicePill.tsx`), pending-action
+confirmation cards (`hooks/useActionEvents.ts` +
+`components/PendingActionCard.tsx`), and the multi-agent event cards
+(`hooks/useAgentEvents.ts` + `components/AgentEventCard.tsx`). All four
+interleave chronologically in one `timelineReducer.ts`-driven list,
+matching the original single-`#chat`-container behavior. `components/
+Scene.tsx` is a placeholder `<Canvas>` (wireframe icosahedron +
+`OrbitControls`) proving the R3F rendering pipeline works — not the final
+avatar, just this slice's proof and the slot the next slice replaces.
+WebSocket hooks intentionally do **not** port the original's
+module-level `let ws = null` connection guard — that pattern is wrong
+under React's `<StrictMode>` double-invoke; each hook opens/closes its
+own `WebSocket` inside a `useEffect` cleanup instead.
+
+Live-verified against the real running backend (dev server + real
+`uvicorn` process, browser automation, not just `tsc`/`vite build`
+passing): chat streaming end-to-end, voice enable/disable with live
+WS-driven pill state (idle/off), and the full pending-action flow —
+asking Bruce to run a shell command produced a real `Confirmation
+needed` card, clicking Approve executed it and rendered the real
+`stdout`. No console errors during any of this. The production
+`web/static/` build (built from this exact source, committed alongside
+it) was verified to type-check and bundle cleanly.
+
+Not yet done (future slices): the actual avatar, lip-sync, emotional
+states, camera work, bloom/particles, and the system panels — this slice
+is deliberately just the pipe the later work runs through.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry

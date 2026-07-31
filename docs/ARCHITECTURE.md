@@ -886,6 +886,72 @@ text prefix by itself. Re-verify if the model is ever changed, since this
 is an empirical property of the specific model, not a structural
 guarantee.
 
+## Frontend: React + Three.js (Phase 6 slice 1)
+
+`web/frontend/` is a Vite + React + TypeScript + React Three Fiber app
+that replaces `web/static/index.html`/`app.js`/`style.css` (vanilla JS,
+no build step) with a real component/hook architecture — infrastructure
+first, no avatar yet. `vite.config.ts`'s `build.outDir` points straight
+at `../static` (i.e. `src/bruce/web/static/`), which `main.py`'s
+`StaticFiles` mount already serves, so `npm run build` is the entire
+deploy step — no backend route changes, but it also means **the built
+`web/static/` output is a committed deployed artifact, not a gitignored
+build directory**; a fresh checkout with no frontend build has no
+working UI. `server.proxy` forwards `/api` (HTTP and WS, `ws: true`) to
+`http://127.0.0.1:8420` during `npm run dev`, since every real router is
+mounted under `/api` and `StaticFiles` is the only thing at `/` — no
+CORS configuration needed either way.
+
+Every piece of the old `app.js` was ported feature-for-feature onto a
+single shared timeline, not redesigned:
+
+- `hooks/useChat.ts` — the SSE-over-`fetch` streaming loop, same
+  `bruce_session_id` `localStorage` key. Unlike the original (a static
+  script with no unmount lifecycle), the hook passes an
+  `AbortController` signal to `fetch` and aborts it in its cleanup, so
+  an unmount mid-stream can't call `setState` on a gone component.
+- `hooks/useVoiceEvents.ts`, `useActionEvents.ts`, `useAgentEvents.ts` —
+  port of the `WebSocket` + topic-dispatch pattern behind the voice
+  pill, pending-action cards, and agent event cards, each returning
+  React state/dispatching into a reducer instead of mutating the DOM
+  directly. **Deliberately not a literal port of the connection guard**:
+  the original used a module-level `let ws = null`, correct for a script
+  with no mount/unmount cycle but wrong inside a hook — `<StrictMode>`
+  double-invokes effects in dev, and a module-level singleton would
+  either leak the first socket or suppress the real connection depending
+  on handshake timing. Each hook instead opens its `WebSocket` inside
+  `useEffect` and closes it in that effect's own cleanup.
+- `timelineReducer.ts` — chat bubbles, pending-action cards, and
+  agent-event cards interleave chronologically in one ordered list
+  (`App.tsx`'s `useReducer`), matching the original's single `#chat`
+  container instead of four independent lists.
+- `components/Scene.tsx` — a placeholder `<Canvas>` (ambient + point
+  light, a wireframe icosahedron, `OrbitControls`) proving the R3F
+  rendering pipeline is live. Not the avatar — just this slice's proof
+  and the slot a later slice replaces.
+
+**Live-verified** against the real running backend (dev server on one
+port, real `uvicorn bruce.main:app` on another, browser automation
+driving actual clicks/typing — not just `tsc -b && vite build` passing):
+chat streamed and rendered correctly; toggling the voice pill hit
+`/api/voice/enable`/`disable` for real (voice pipeline actually started:
+STT/TTS models loaded, mic capture began) and the pill tracked live
+`voice.state_changed` WS events; asking Bruce to run a shell command
+produced a real `Confirmation needed` pending-action card sourced from
+the actual `PendingActionManager`, and clicking Approve executed it and
+rendered the real `stdout` through `/api/actions/{id}/approve`. No
+console errors. Two lower-risk actions (writing then "deleting" a
+scratch file) did **not** produce confirmation cards — not a frontend
+bug: `qwen2.5-coder:14b` never actually called the `HIGH`-safety
+`delete_file` tool for the second one (it just claimed success without
+the file changing), a model tool-selection quirk unrelated to this
+slice, left as-is rather than worked around.
+
+Not done yet, deliberately: the actual avatar, lip-sync, emotional
+states, camera work, bloom/particle post-processing, and the system
+panels (GPU/CPU/mic/speaker monitors, running agents, memory/skills/
+plugin viewers) — later Phase 6 slices build on this pipeline.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
