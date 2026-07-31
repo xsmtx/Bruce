@@ -58,3 +58,32 @@ def test_list_recent_filters_by_session_id(history):
 
 def test_list_recent_with_no_entries_returns_empty_list(history):
     assert history.list_recent() == []
+
+
+def test_list_all_chronological_returns_oldest_first(history):
+    history.record("s1", "tool_a", {}, "READ_ONLY", False)
+    history.record("s1", "tool_b", {}, "READ_ONLY", False)
+    history.record("s1", "tool_c", {}, "READ_ONLY", False)
+
+    names = [row["tool_name"] for row in history.list_all_chronological()]
+    assert names == ["tool_a", "tool_b", "tool_c"]
+
+
+def test_list_all_chronological_is_unlimited(history):
+    for i in range(150):
+        history.record("s1", f"tool_{i}", {}, "READ_ONLY", False)
+
+    assert len(history.list_all_chronological()) == 150
+
+
+def test_list_all_chronological_filters_by_session_id(history):
+    history.record("s1", "tool_a", {}, "READ_ONLY", False)
+    history.record("s2", "tool_b", {}, "READ_ONLY", False)
+
+    rows = history.list_all_chronological(session_id="s1")
+    assert len(rows) == 1
+    assert rows[0]["tool_name"] == "tool_a"
+
+
+def test_list_all_chronological_with_no_entries_returns_empty_list(history):
+    assert history.list_all_chronological() == []

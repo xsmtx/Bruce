@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from bruce.ai.providers.base import AssistantMessage, ToolCallRequest
 from bruce.core.config import get_settings
-from tests.conftest import FakeVectorStore, QueuedStubProvider
+from tests.conftest import FakeVectorStore, QueuedStubProvider, StubProvider
 
 
 @pytest.fixture
@@ -65,5 +65,67 @@ def test_history_filters_by_session_id_query_param(client):
 
 def test_history_starts_empty(client):
     resp = client.get("/api/skills/history")
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+@pytest.fixture
+def client_with_repeatable_provider(tmp_path, monkeypatch):
+    """A separate fixture (not `client`) since detecting a repeated
+    sequence needs enough queued responses for two full chat turns, each
+    producing the same tool call -- and, critically, a *separate* provider
+    for the memory classifier's own .chat() call, or it would silently
+    steal queue slots meant for the tool-chain rounds (same pitfall
+    test_agent_coordinator.py's QueuedStubProvider docstring warns about)."""
+    monkeypatch.setenv("BRUCE_MEMORY__SQLITE_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setenv("BRUCE_MEMORY__CHROMA_PATH", str(tmp_path / "chroma"))
+    monkeypatch.setenv("BRUCE_MEMORY__CLASSIFIER_MODEL", "a-different-classifier-model")
+    get_settings.cache_clear()
+
+    import bruce.main as main_module
+
+    one_turn = [
+        AssistantMessage(
+            content="",
+            tool_calls=[ToolCallRequest(id="0", name="get_current_datetime", arguments={})],
+        ),
+        AssistantMessage(content="It's now.", tool_calls=[]),
+    ]
+    provider = QueuedStubProvider(responses=one_turn * 2, final_reply="It's right now!")
+    classifier_provider = StubProvider(reply='{"remember": false}')
+
+    def fake_build_provider(config):
+        return classifier_provider if config.model == "a-different-classifier-model" else provider
+
+    monkeypatch.setattr(main_module, "build_provider", fake_build_provider)
+    monkeypatch.setattr(main_module, "VectorStore", FakeVectorStore)
+
+    app = main_module.create_app()
+    with TestClient(app) as test_client:
+        yield test_client
+
+    get_settings.cache_clear()
+
+
+def test_patterns_detects_a_real_repeated_sequence_after_two_chat_turns(
+    client_with_repeatable_provider,
+):
+    client = client_with_repeatable_provider
+    client.post("/api/chat", json={"session_id": "s1", "message": "what time is it"})
+    client.post("/api/chat", json={"session_id": "s1", "message": "what time is it now"})
+
+    resp = client.get("/api/skills/patterns", params={"sequence_length": 1, "min_occurrences": 2})
+    assert resp.status_code == 200
+    patterns = resp.json()
+    assert len(patterns) == 1
+    assert patterns[0]["tool_sequence"] == ["get_current_datetime"]
+    assert patterns[0]["occurrences"] == 2
+    assert patterns[0]["session_ids"] == ["s1"]
+
+
+def test_patterns_empty_when_nothing_repeats(client):
+    client.post("/api/chat", json={"session_id": "s1", "message": "what time is it"})
+
+    resp = client.get("/api/skills/patterns")
     assert resp.status_code == 200
     assert resp.json() == []

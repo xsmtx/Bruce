@@ -56,3 +56,14 @@ class ToolCallHistory:
                 query = query.filter(ToolCallLog.session_id == session_id)
             rows = query.order_by(ToolCallLog.created_at.desc()).limit(limit).all()
             return [_to_dict(row) for row in rows]
+
+    def list_all_chronological(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        """Oldest-first, unlimited -- for pattern detection, which needs the
+        full history in the order it actually happened, not a capped recent
+        glance (that's what `list_recent` is for)."""
+        with self._sqlite.session() as db:
+            query = db.query(ToolCallLog)
+            if session_id is not None:
+                query = query.filter(ToolCallLog.session_id == session_id)
+            rows = query.order_by(ToolCallLog.created_at.asc()).all()
+            return [_to_dict(row) for row in rows]

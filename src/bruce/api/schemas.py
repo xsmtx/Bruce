@@ -101,6 +101,12 @@ class ToolCallLogOut(BaseModel):
     created_at: str
 
 
+class DetectedPatternOut(BaseModel):
+    tool_sequence: list[str]
+    occurrences: int
+    session_ids: list[str]
+
+
 class PendingActionOut(BaseModel):
     id: str
     session_id: str
