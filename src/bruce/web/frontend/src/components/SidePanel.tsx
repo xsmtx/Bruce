@@ -1,0 +1,24 @@
+import { MemoryPanel } from './MemoryPanel'
+import { PluginsPanel } from './PluginsPanel'
+
+interface SidePanelProps {
+  open: boolean
+  onClose: () => void
+}
+
+export function SidePanel({ open, onClose }: SidePanelProps) {
+  return (
+    <div className={`side-panel${open ? ' open' : ''}`}>
+      <div className="side-panel-header">
+        <span>System</span>
+        <button type="button" className="side-panel-close" onClick={onClose} aria-label="Close panel">
+          ×
+        </button>
+      </div>
+      <div className="side-panel-body">
+        <MemoryPanel active={open} />
+        <PluginsPanel active={open} />
+      </div>
+    </div>
+  )
+}

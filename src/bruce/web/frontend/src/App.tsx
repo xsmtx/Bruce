@@ -3,6 +3,7 @@ import { ChatTranscript } from './components/ChatTranscript'
 import { Composer } from './components/Composer'
 import { VoicePill } from './components/VoicePill'
 import { Scene } from './components/Scene'
+import { SidePanel } from './components/SidePanel'
 import { useChat } from './hooks/useChat'
 import { useVoiceEvents, type AvatarState, type VoiceStatus } from './hooks/useVoiceEvents'
 import { useActionEvents } from './hooks/useActionEvents'
@@ -27,6 +28,7 @@ export default function App() {
   const [timeline, dispatch] = useReducer(timelineReducer, [])
   const [modelTag, setModelTag] = useState('connecting…')
   const [online, setOnline] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
 
   const { status: voiceStatus, toggle: toggleVoice, toggling } = useVoiceEvents()
   const { resolveAction } = useActionEvents(dispatch)
@@ -74,6 +76,14 @@ export default function App() {
         </div>
         <div className="topbar-right">
           <VoicePill state={voiceStatus.state} label={voiceStatus.label} disabled={toggling} onClick={toggleVoice} />
+          <button
+            type="button"
+            className="panel-toggle"
+            onClick={() => setPanelOpen((v) => !v)}
+            aria-label="Toggle system panel"
+          >
+            ⚙
+          </button>
           <div className="model-tag" id="model-tag">
             {modelTag}
           </div>
@@ -86,6 +96,8 @@ export default function App() {
 
       <ChatTranscript items={timeline} onResolveAction={resolveAction} />
       <Composer onSend={sendMessage} disabled={sending} />
+
+      <SidePanel open={panelOpen} onClose={() => setPanelOpen(false)} />
     </div>
   )
 }

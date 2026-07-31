@@ -39,6 +39,20 @@ export interface SecurityVerdictPayload {
   comments: string
 }
 
+// Mirrors api/schemas.py's FactOut / PluginOut.
+export interface Fact {
+  id: string
+  category: string
+  content: string
+  created_at: string
+}
+
+export interface Plugin {
+  key: string
+  name: string
+  description: string
+}
+
 // A single ordered timeline: chat bubbles, pending-action cards, and
 // agent-event cards all interleave chronologically in one scrolling
 // transcript, same as the original app.js appended everything into one
