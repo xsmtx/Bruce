@@ -1123,6 +1123,82 @@ fresh `GET /api/memory/facts` afterward). Worth a rule for next time: if
 a verification step is destructive, exercise it against data created
 *for* the test, not whatever real data happens to already be present.
 
+### Slice 5: GPU/CPU/RAM monitor panel
+
+`plugins/builtin/system_info_plugin.py` already collected CPU/RAM
+(`psutil`) and GPU (`nvidia-smi` subprocess, parsed CSV) but only
+exposed it as one formatted string behind an LLM-callable tool
+(`get_system_status`), called rarely and on-demand. Two things needed
+fixing before a live-polled panel could use the same data: no
+structured JSON existed, and — this mattered specifically for polling —
+`psutil.cpu_percent(interval=0.3)` **blocks the event loop for 300ms**.
+Acceptable for a rare one-shot LLM tool call; a real problem if a panel
+polled it every few seconds, since that would repeatedly stall the
+whole async server, including mid-stream chat SSE responses.
+
+**Fix**: the plugin was refactored into two structured collector
+functions — `collect_cpu_ram(interval: float | None = None)` and
+`collect_gpu()` — that both the existing tool and a new route call, so
+there's one source of truth instead of duplicated `psutil`/`nvidia-smi`
+logic. `interval` is the actual fix: the tool calls
+`collect_cpu_ram(interval=0.3)` (accurate, blocking briefly is fine for
+a rare call), while the new route calls `collect_cpu_ram(interval=None)`
+(non-blocking — returns the delta since the last call, the correct mode
+for something sampled repeatedly; the very first sample after process
+start reads `0.0`, expected `psutil` behavior, not a bug). Both
+functions were renamed from `_collect_cpu_ram`/`_collect_gpu` (leading
+underscore, "private to this module") to `collect_cpu_ram`/`collect_gpu`
+once a second module (`api/routes/system.py`) started importing them —
+the underscore would have been misleading once something outside the
+module genuinely depended on them.
+
+`api/routes/system.py`'s `GET /api/system/status` (new `SystemStatusOut`
+schema, `api/schemas.py`) is **gated on the plugin actually being
+loaded** — `container.plugin_manager.find_tool("get_system_status") is
+not None` — returning `{available: false}` with everything else `null`
+otherwise, rather than a side-channel that bypasses the plugin system
+entirely. This matches the app's existing opt-in philosophy: removing
+`system_info` from `plugins.enabled` should disable the panel too, not
+just the LLM tool.
+
+**New test coverage**: `system_info_plugin.py` had zero tests before
+this slice (confirmed absent, unlike every sibling plugin).
+`tests/test_system_info_plugin.py` mocks only the actual boundary
+(`psutil.cpu_percent`/`psutil.virtual_memory`, `shutil.which`,
+`run_sandboxed_subprocess`) and lets the real parsing/formatting logic
+run, matching `test_web_plugin.py`'s convention. `tests/test_api_system.py`
+covers the route's `available: true` path through a real running app
+(genuine numbers, not mocked) and the `available: false` path via a
+direct unit-style call to the route function with a minimal stub
+container — building a second real app with `system_info` excluded
+would have meant fighting `pydantic-settings`' env-var list encoding
+for no real benefit.
+
+**Frontend**: `hooks/useSystemStatus.ts` is the app's first
+continuously-polling hook (`setInterval`, 3s) — deliberately scoped to
+only poll while `active` (the side panel being open) is true, stopping
+entirely on close or unmount, consistent with slice 4's Memory/Plugins
+sections only fetching while visible and avoiding spawning an
+`nvidia-smi` subprocess every 3 seconds for no reason.
+`components/SystemPanel.tsx` is a third `SidePanel` section rendering
+CPU/RAM as percentage bar meters and, when a GPU is present, a
+name/utilization/VRAM/temperature block — reusing the existing
+`--accent`/`--panel`/`--border` theme variables, no color-coded warning
+thresholds (kept simple).
+
+**Live-verified on this machine's real RTX 5070**, not just against
+mocks: curled `GET /api/system/status` directly and got genuine
+non-zero GPU/CPU/RAM numbers; opened the panel in a real browser and
+confirmed the displayed numbers actually changed between two samples a
+few seconds apart (the same "prove it's actually live" discipline used
+for the avatar's idle motion in slice 2); confirmed via the backend's
+access log that polling requests stopped firing entirely once the panel
+was closed; sent a chat message while the panel was open and actively
+polling and confirmed the SSE stream and the avatar's live state both
+kept working normally throughout, with the resource meters continuing
+to update in the background — i.e., the `interval=None` fix actually
+mattered and the concurrent request handling stayed healthy.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

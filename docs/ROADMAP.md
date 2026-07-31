@@ -358,6 +358,28 @@ memory fact rather than a disposable one created for the test — caught
 and disclosed immediately, and restored via the same code path the
 memory classifier uses (new id, same content).
 
+**Slice 5 (done): GPU/CPU/RAM monitor panel.** `system_info_plugin.py`
+already collected this via `psutil`/`nvidia-smi`, but only as a
+formatted string behind a rarely-called LLM tool — and its CPU
+measurement (`psutil.cpu_percent(interval=0.3)`) blocks the event loop
+for 300ms, fine once per LLM call but a real problem for something a
+live panel would poll every few seconds. Refactored into structured
+`collect_cpu_ram(interval)`/`collect_gpu()` collectors shared by the
+existing tool (`interval=0.3`, accurate one-shot) and a new `GET
+/api/system/status` route (`interval=None`, non-blocking) — one source
+of truth, not duplicated logic. The route is gated on `system_info`
+actually being loaded, matching the app's opt-in philosophy. Added
+`tests/test_system_info_plugin.py`/`tests/test_api_system.py` — the
+plugin had zero test coverage before this. `hooks/useSystemStatus.ts`
+polls only while the side panel is open (3s interval, fully stops on
+close); `components/SystemPanel.tsx` adds CPU/RAM/GPU bar meters as a
+third `SidePanel` section. Live-verified on this RTX 5070 machine: real
+non-zero GPU/CPU/RAM numbers over curl; the panel's numbers genuinely
+changing between samples a few seconds apart, not frozen; polling
+confirmed to stop firing (checked the backend access log) once the
+panel closes; chat streaming and the avatar's state both kept working
+normally while polling ran in the background — no stall.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry
