@@ -1058,6 +1058,71 @@ the core matching the voice pill's idle green exactly; no console
 errors; the production build rendered identically through the real
 `uvicorn` backend.
 
+### Slice 4: Memory + Plugin side panels
+
+Before scoping this slice, the rest of the "system panels" roadmap item
+was checked against the actual backend rather than assumed buildable in
+one pass — the costs turned out uneven enough to matter for planning.
+`plugins/builtin/system_info_plugin.py` already collects CPU/RAM
+(`psutil`) and GPU (`nvidia-smi` subprocess parsing) but only exposes it
+as one formatted string behind an LLM-callable tool with no structured
+JSON and no HTTP route. `voice/audio_io.py` captures raw audio frames
+but computes no RMS/level/amplitude anywhere — a mic-level meter needs
+genuine new DSP work, not just a new endpoint. `core/events.py`'s
+`EventBus` is pure fire-and-forget pub/sub with no history or snapshot,
+and `api/routes/agents.py` is WS-relay-only with no `GET` — a
+running-agents panel needs new persistent backend *state*, which doesn't
+exist in any form today. A skills viewer has nothing to show at all:
+Phase 7 (skills/workflow-learning) is unbuilt, zero matches for "skill"
+anywhere in `src/`. Against all of that, `GET /api/memory/facts` /
+`DELETE /api/memory/facts/{id}` (`api/routes/memory.py`) and `GET
+/api/plugins` (`api/routes/plugins.py`) already existed, worked, and
+were simply never consumed by the frontend — so this slice scoped to
+exactly those two, needing zero new backend work.
+
+**Layout choice**: `components/SidePanel.tsx` is a fixed-position overlay
+(`position: fixed; right: 0`, slides in via a CSS transform transition)
+rather than a layout change — the existing centered 820px chat column is
+untouched, consistent with every earlier Phase 6 slice avoiding a base
+layout redesign. A new topbar button (`.panel-toggle`, gear icon) toggles
+`App.tsx`'s `panelOpen` state, passed down as `open`/`onClose` props.
+
+**`hooks/useMemoryFacts.ts`** / **`hooks/usePlugins.ts`**: both are
+small `fetch`-on-demand hooks (`refresh()`, `loading`, `error` state) —
+no WS, no polling. `components/MemoryPanel.tsx` / `PluginsPanel.tsx`
+each take an `active` prop and only call `refresh()` when `active`
+transitions to `true` (i.e., when the panel opens), rather than fetching
+on every mount regardless of whether the panel is ever opened. A manual
+"Refresh" button in each section covers the case of wanting fresher data
+without closing/reopening the panel.
+
+**Delete confirmation**: `MemoryPanel.tsx`'s per-fact delete button uses
+a two-click inline-confirm pattern (`DeleteButton`'s local `confirming`
+state, first click swaps the label to "Confirm?" for a 3-second window
+via a `useEffect`+`setTimeout`, second click within that window actually
+deletes) instead of a blocking native `window.confirm()` — deliberate,
+consistent with keeping a polished UI free of native browser dialogs.
+
+**Deliberate, documented limitation**: no live updates. The memory
+classifier (`memory/memory_manager.py`'s `consider_for_storage`) can add
+a new fact mid-conversation, and this panel won't reflect that until
+reopened or manually refreshed — there's no WS topic for fact creation
+today, and adding one was out of scope for a slice whose whole point was
+needing zero new backend surface.
+
+**Verification incident, disclosed and fixed**: while live-verifying the
+delete flow against the real backend, a genuine pre-existing memory fact
+("I like using Python and TypeScript.", category `preference`) was
+deleted instead of a disposable fact created specifically for the test —
+a real mistake in how the verification step was carried out, not
+something the plan called for. Caught and disclosed to the user
+immediately; restored via a one-off script that calls the same
+`SqliteStore`/`VectorStore` write path `consider_for_storage` uses
+(new `id`/`created_at`, identical `category`/`content` — confirmed via a
+fresh `GET /api/memory/facts` afterward). Worth a rule for next time: if
+a verification step is destructive, exercise it against data created
+*for* the test, not whatever real data happens to already be present.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

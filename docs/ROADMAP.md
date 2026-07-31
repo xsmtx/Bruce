@@ -332,6 +332,32 @@ streaming and settled back to green on completion; voice-mode idle state
 matched the voice pill exactly; no console errors; production build
 renders identically through the real backend.
 
+**Slice 4 (done): Memory + Plugin side panels.** Before planning, checked
+what the remaining "system panels" scope (GPU/CPU/mic/speaker monitors,
+running agents, background jobs, memory/skills/plugin viewers) would
+actually cost — the costs turned out wildly uneven: GPU/CPU needs new but
+contained backend work (the `system_info` plugin only returns one
+formatted string today, no structured route); mic-level meters need real
+new DSP instrumentation (`voice/audio_io.py` computes no RMS/level at
+all); a running-agents panel needs new persistent backend *state* (`core/
+events.py`'s `EventBus` is pure fire-and-forget, no snapshot exists); a
+skills viewer has nothing to show at all (Phase 7 is unbuilt). Memory
+(`GET/DELETE /api/memory/facts`) and Plugins (`GET /api/plugins`) needed
+zero new backend work, so this slice scoped to exactly those two.
+`components/SidePanel.tsx` is a fixed-position overlay (doesn't resize
+the existing centered chat column — not a layout redesign), toggled by a
+new topbar button; `MemoryPanel.tsx` lists facts with a two-click
+inline-confirm delete (no blocking native `confirm()`); `PluginsPanel.tsx`
+is a read-only list. No live updates — facts added mid-conversation don't
+appear until the panel is reopened/refreshed, a deliberate documented gap
+rather than new WS plumbing. Live-verified against the real backend
+(real plugin list, real facts, a real delete round-tripped to the
+backend and back) with no console errors and an identical production
+build. **Note**: verification accidentally deleted a real (non-test)
+memory fact rather than a disposable one created for the test — caught
+and disclosed immediately, and restored via the same code path the
+memory classifier uses (new id, same content).
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry
