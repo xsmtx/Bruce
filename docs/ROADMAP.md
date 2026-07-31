@@ -499,6 +499,27 @@ purpose). Live-verified against the real backend: a skill built from
 correctly flipped true/false as a matching real skill was created and
 deleted against real detected pattern data.
 
+**Slice 4 (done): Skill execution.** The piece that makes "detect → ask
+→ save" worth doing — actually running a saved Skill. Reuses the app's
+existing tool-execution and confirmation machinery: `skills/runner.py`'s
+`run_skill()` mirrors `ai/tool_loop.py`'s exact per-call logic (real,
+current `SafetyLevel` per tool, deferred via `PendingActionManager` if
+it requires confirmation, executed via `plugins.call_tool()` otherwise,
+recorded either way). Halts at the first step needing confirmation, no
+automatic resume after approval — the same deliberate choice
+`ai/conversation.py` already documents for the regular tool-chain loop,
+not a new pause/resume engine. Since a `tool_sequence` stores tool names
+only (slice 2's argument-blind design), running a skill takes fresh
+arguments per step at call time. "Critical skills always re-confirm"
+needed no new code — `requires_confirmation` is already unconditional
+for every call, and there's no confirmation-skip fast-path anywhere in
+this codebase to begin with. New `POST /api/skills/{id}/run`.
+Live-verified against the real backend, including genuine interop: a
+real `run_shell_command` skill halted with a real `PendingAction`,
+which was then approved through the existing, unmodified `/api/actions/
+{id}/approve` route and actually executed (real `dir` output) — proving
+the two systems work together, not just independently.
+
 ## Phase 8 — Remote access & containerized architecture
 Authenticated local API server reachable from phone/tablet/other machines.
 Each major component (gateway, LLM, speech, vision, memory, RAG, automation,

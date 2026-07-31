@@ -1617,6 +1617,79 @@ creating a matching skill, and back to `false` after deleting it, all
 against the real detected-pattern data built up across this session's
 verification runs. Full backend suite (355 tests) and `ruff` clean.
 
+### Slice 4: Skill execution
+
+The piece that makes "detect → ask → save" worth doing at all — a saved
+Skill can now actually run. Reuses the app's existing tool-execution and
+confirmation machinery rather than inventing a parallel one.
+
+**A `tool_sequence` stores tool names only** (slice 2's deliberate,
+argument-blind design — "a workflow is the same workflow whether the
+commit message differs each time"), so running a Skill needs fresh
+arguments supplied *at run time*, one dict per step, never stored on the
+Skill itself. This is the direct, correct consequence of slice 2's own
+design choice carried forward, not a gap being patched over.
+
+**`skills/runner.py`'s `run_skill()` mirrors `ai/tool_loop.py`'s exact
+per-call logic**: look up the tool's **real, current** `SafetyLevel` via
+`PluginManager.find_tool()` (not the Skill's stored classification — a
+plugin's tools can change since the Skill was created, and execution
+must gate on real risk *now*); defer via `PendingActionManager.create()`
+if it requires confirmation; execute via `plugins.call_tool()`
+otherwise; record either way via `ToolCallHistory.record()`. **Execution
+halts at the first step that needs confirmation, with no automatic
+resume after approval** — this matches `ai/conversation.py`'s own
+documented, deliberate choice for the regular tool-chain loop ("There is
+deliberately no mechanism to resume a chain after a human later
+approves/denies... A user saying 'go ahead' afterward is a new turn").
+Building a genuine pause/resume workflow engine specifically for Skills
+would be a much larger, separate feature; this stays consistent with the
+precedent already set rather than diverging from it.
+
+**"Critical skills always re-confirm, every time, no exceptions" needed
+no new code in this slice** — worth stating explicitly. `SafetyLevel
+.requires_confirmation` (`>= MEDIUM`) is already unconditional for every
+call today; there is no "skip confirmation if previously approved"
+fast-path anywhere in this codebase for *any* safety level to begin
+with. The roadmap's constraint is preserved by simply never introducing
+such a bypass for `CRITICAL` in the future — nothing to build now, just
+a boundary to respect later.
+
+**Tool failures don't halt a run.** `PluginManager.call_tool()` already
+never raises — it catches internal errors and returns an error string,
+the same type as a success result. The runner has no reliable way to
+distinguish the two without fragile content-sniffing, so it doesn't try:
+every non-confirmation-required step executes and its result is
+recorded regardless of whether it represents success or a handled
+error, and the run continues to the next step. A documented, accepted
+behavior, not glossed over.
+
+**`skills/store.py`** gained **`get(skill_id)`** so the run route can
+look a Skill up before executing it. **`POST /api/skills/{skill_id}/run`**
+(new `SkillRunIn`/`SkillStepOut`/`SkillRunOut` schemas) returns 404 for
+an unknown skill and 400 (via a caught `ValueError`) when
+`arguments`'s length doesn't match `tool_sequence`'s.
+
+**New tests use a real `PluginManager` and real `PendingActionManager`
+throughout** (`tests/test_skills_runner.py`, mirroring `tests/
+test_conversation_confirmation.py`'s style) — not mocked, since the
+whole point of this module is exercising the real confirmation gate
+correctly, including a dedicated test proving steps *after* a halt never
+execute. The route-level test in `tests/test_api_skills.py` goes one
+step further than isolated correctness: it proves genuine interop
+between two systems, not each independently claiming to work — a real
+`run_shell_command` skill halts with a real `PendingAction`, which is
+then approved through the existing, **unmodified** `/api/actions/{id}
+/approve` route and actually executes.
+
+**Live-verified against the real backend**: a real `get_current_datetime`
+skill ran to completion with a real timestamp; a real
+`run_shell_command` skill halted with a real `PendingAction`, was
+approved through the real confirmation route, and produced real `dir`
+output — the same end-to-end proof the automated test exercises, run
+manually against the actual running app. Full backend suite (365 tests)
+and `ruff` clean.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
