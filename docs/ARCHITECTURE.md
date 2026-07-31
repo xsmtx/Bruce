@@ -952,6 +952,51 @@ states, camera work, bloom/particle post-processing, and the system
 panels (GPU/CPU/mic/speaker monitors, running agents, memory/skills/
 plugin viewers) — later Phase 6 slices build on this pipeline.
 
+### Slice 2: avatar core + idle animation
+
+`components/AvatarCore.tsx` replaces `Scene.tsx`'s placeholder wireframe
+icosahedron with the first real avatar. Design fork resolved with the
+user before implementation: the spec calls for a "stylized holographic
+avatar (not photorealistic)" with future lip-sync and emotional states,
+which could mean either an abstract faceless form or a stylized humanoid
+bust. **Chose the abstract energy-core** — not just an aesthetic
+preference but the technically sound call in this environment: there is
+no 3D-asset pipeline available to build or source a rigged/blend-shaped
+face model, and a procedurally-built humanoid face risks exactly the
+uncanny-valley problem the spec explicitly wants to avoid. The core shape
+also extends to later slices without a redesign: lip-sync becomes an
+audio-reactive `distort`/`speed` value on the same material, emotional
+states become color/speed/glow changes on the same object — no face rig
+is ever needed.
+
+Built entirely from what slice 1 already installed (`@react-three/drei`
+`^10.7.7` — no new npm dependencies): a high-detail icosahedron
+(`args={[1.1, 4]}`) wrapped in drei's `<Float>` (idle bob/rotation,
+reusing drei's helper instead of hand-rolled `useFrame` motion) with
+`<MeshDistortMaterial>` for continuous organic surface wobble and an
+emissive glow in the existing `--accent` blue; two independently-rotating
+semi-transparent `torusGeometry` rings driven by a small `useFrame`
+callback; a point light colocated with the core. `Scene.tsx`'s
+`OrbitControls` had `enableRotate` turned off (previously on) since the
+core now owns all its own rotation — leaving both on would fight each
+other. `index.css`'s `.stage` height went from `220px` to `300px` since
+a core meant to be looked at needs more room than the slice-1 proof-of-
+pipeline placeholder did.
+
+**Deliberately no animation state yet** — no `idle | thinking | listening
+| speaking` prop. Adding one now, before anything drives it, would be
+speculative; the slice that actually needs per-state behavior adds the
+prop then.
+
+Live-verified: since a single screenshot can't show motion, two
+screenshots were taken a few seconds apart and compared — ring rotation
+angle and core shape/position both visibly changed, confirming the idle
+loop is actually running continuously rather than rendering one static
+frame that merely looks animated. No console errors. The production
+build (`npm run build`, overwriting `web/static/` again — safe this time
+since slice 1's commits are an established baseline) was reloaded through
+the real `uvicorn` backend and rendered identically to the dev server.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a

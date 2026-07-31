@@ -292,6 +292,26 @@ Not yet done (future slices): the actual avatar, lip-sync, emotional
 states, camera work, bloom/particles, and the system panels — this slice
 is deliberately just the pipe the later work runs through.
 
+**Slice 2 (done): avatar core + idle animation.** `components/
+AvatarCore.tsx` replaces the placeholder wireframe icosahedron with the
+first real avatar: an abstract, faceless "energy core" (a distorted
+icosahedron via drei's `MeshDistortMaterial` for continuous organic
+surface wobble, two independently-rotating semi-transparent rings, drei's
+`Float` for idle bob/rotation) — chosen over a stylized humanoid bust
+because there's no 3D-asset pipeline in this environment to build a
+rigged/blend-shaped face, and a procedural face risks exactly the
+uncanny-valley problem the design wants to avoid. The shape is deliberate
+groundwork for later slices without needing a redesign: lip-sync becomes
+audio-reactive `distort`/`speed` changes, emotional states become
+color/speed/glow changes on the same object. No animation **state** prop
+yet (no `idle | thinking | listening | speaking`) — this slice is only
+the always-on idle loop; `OrbitControls.enableRotate` was turned off
+since the core now owns all its own rotation. `.stage`'s height went from
+`220px` to `300px` to give it room. Live-verified: idle motion confirmed
+actually running (ring rotation and core shape changed between two
+screenshots taken seconds apart, not just a static frame), no console
+errors, production build renders identically through the real backend.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry
