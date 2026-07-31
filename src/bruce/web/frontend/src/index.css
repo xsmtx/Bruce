@@ -734,3 +734,54 @@ button#send-btn:disabled {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.token-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 13, 18, 0.92);
+}
+
+.token-gate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 90vw);
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.token-gate-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.token-gate-subtitle {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.token-gate-input {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.token-gate-submit {
+  padding: 10px;
+  border: none;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}

@@ -78,6 +78,34 @@ BRUCE_LLM__BASE_URL=http://localhost:1234/v1   # LM Studio
 BRUCE_LLM__MODEL=qwen2.5-7b-instruct
 ```
 
+## Remote access (phone/tablet/other machines)
+
+By default Bruce binds to `127.0.0.1` and every route is open — safe only
+because nothing outside the machine can reach it. To reach Bruce from another
+device on your network, you need both a bound network interface **and** an
+API token, since opening the port without a token would expose everything
+(chat, memory, running shell-command skills, ...) to anyone on the network:
+
+```
+BRUCE_SERVER__HOST=0.0.0.0
+BRUCE_SERVER__API_TOKEN=<a long random secret>
+```
+
+then run with the dedicated entrypoint (not the raw `uvicorn --reload` dev
+command above):
+
+```powershell
+bruce-serve
+```
+
+On first load from another device, the web UI will prompt for the token and
+store it locally. `bruce-serve` refuses to start if `BRUCE_SERVER__HOST` is
+non-loopback and no `BRUCE_SERVER__API_TOKEN` is set.
+
+**Caveat**: this guard only applies to `bruce-serve`. Manually passing
+`uvicorn bruce.main:app --host 0.0.0.0` bypasses it entirely (the app has no
+way to see that flag) — always use `bruce-serve` for remote access.
+
 Switching between Ollama, LM Studio, vLLM, or any other OpenAI-compatible
 backend is a config change — never a code change.
 

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { DetectedPattern, Skill, SkillRunResult } from '../types'
+import { apiFetch } from './apiFetch'
 
 export function useSkills() {
   const [skills, setSkills] = useState<Skill[]>([])
@@ -12,8 +13,8 @@ export function useSkills() {
     setError(null)
     try {
       const [skillsRes, patternsRes] = await Promise.all([
-        fetch('/api/skills'),
-        fetch('/api/skills/patterns'),
+        apiFetch('/api/skills'),
+        apiFetch('/api/skills/patterns'),
       ])
       if (!skillsRes.ok) throw new Error(`Request failed: ${skillsRes.status}`)
       if (!patternsRes.ok) throw new Error(`Request failed: ${patternsRes.status}`)
@@ -28,7 +29,7 @@ export function useSkills() {
 
   const deleteSkill = useCallback(
     async (id: string) => {
-      const res = await fetch(`/api/skills/${id}`, { method: 'DELETE' })
+      const res = await apiFetch(`/api/skills/${id}`, { method: 'DELETE' })
       if (!res.ok) throw new Error(`Request failed: ${res.status}`)
       await refresh()
     },
@@ -37,7 +38,7 @@ export function useSkills() {
 
   const saveAsSkill = useCallback(
     async (pattern: DetectedPattern) => {
-      const res = await fetch('/api/skills', {
+      const res = await apiFetch('/api/skills', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: pattern.tool_sequence.join(' → '), tool_sequence: pattern.tool_sequence }),
@@ -50,7 +51,7 @@ export function useSkills() {
 
   const runSkill = useCallback(
     async (id: string, sessionId: string, args: Record<string, unknown>[]): Promise<SkillRunResult> => {
-      const res = await fetch(`/api/skills/${id}/run`, {
+      const res = await apiFetch(`/api/skills/${id}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: sessionId, arguments: args }),

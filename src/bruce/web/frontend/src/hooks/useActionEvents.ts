@@ -1,11 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { PendingAction } from '../types'
 import type { TimelineAction } from '../timelineReducer'
-
-function wsUrl(path: string): string {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${proto}//${location.host}${path}`
-}
+import { apiFetch } from './apiFetch'
+import { wsUrl } from './wsUrl'
 
 export function useActionEvents(dispatch: React.Dispatch<TimelineAction>) {
   const dispatchRef = useRef(dispatch)
@@ -27,7 +24,7 @@ export function useActionEvents(dispatch: React.Dispatch<TimelineAction>) {
   }, [])
 
   async function resolveAction(actionId: string, decision: 'approve' | 'deny') {
-    const res = await fetch(`/api/actions/${actionId}/${decision}`, { method: 'POST' })
+    const res = await apiFetch(`/api/actions/${actionId}/${decision}`, { method: 'POST' })
     const data = await res.json()
     if (!res.ok) throw new Error(data.detail || `Request failed: ${res.status}`)
     dispatchRef.current({ type: 'upsert_pending_action', action: data as PendingAction })

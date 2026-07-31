@@ -4,11 +4,13 @@ needed), and a WebSocket event stream for UI status indicators."""
 from __future__ import annotations
 
 import asyncio
+import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 from bruce.api.deps import get_container
 from bruce.api.schemas import VoiceStatusOut
+from bruce.core.config import get_settings
 from bruce.core.di import Container
 from bruce.core.events import Event
 from bruce.core.logging import get_logger
@@ -16,6 +18,11 @@ from bruce.voice.factory import build_voice_loop
 
 logger = get_logger(__name__)
 router = APIRouter()
+# Websocket routes get their own router: main.py applies the HTTP-only
+# `require_token` dependency to `router` via `include_router(dependencies=...)`,
+# which FastAPI cannot resolve for a WebSocket scope (no `Request` object) --
+# websocket routes below do their own manual token check instead.
+ws_router = APIRouter()
 
 _VOICE_TOPICS = [
     "voice.state_changed",
@@ -75,8 +82,14 @@ async def disable_voice(container: Container = Depends(get_container)) -> VoiceS
     return VoiceStatusOut(enabled=False, running=False, state="idle")
 
 
-@router.websocket("/ws/voice-events")
+@ws_router.websocket("/ws/voice-events")
 async def voice_events_ws(websocket: WebSocket) -> None:
+    token = get_settings().server.api_token
+    if token is not None:
+        provided = websocket.query_params.get("token", "")
+        if not secrets.compare_digest(provided, token):
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     container: Container = websocket.app.state.container
     queue: asyncio.Queue[dict] = asyncio.Queue()

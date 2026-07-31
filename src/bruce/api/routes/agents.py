@@ -7,17 +7,22 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from bruce.api.deps import get_container
 from bruce.api.schemas import AgentRunOut, AgentsStatusOut
+from bruce.core.config import get_settings
 from bruce.core.di import Container
 from bruce.core.events import Event
 from bruce.core.logging import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+# See voice.py's ws_router comment: websocket routes can't use the HTTP-only
+# require_token dependency applied via include_router(dependencies=...).
+ws_router = APIRouter()
 
 
 @router.get("/agents/active", response_model=AgentsStatusOut)
@@ -39,8 +44,14 @@ async def get_active_agent_runs(container: Container = Depends(get_container)) -
     return AgentsStatusOut(enabled=True, runs=runs)
 
 
-@router.websocket("/ws/agent-events")
+@ws_router.websocket("/ws/agent-events")
 async def agent_events_ws(websocket: WebSocket) -> None:
+    token = get_settings().server.api_token
+    if token is not None:
+        provided = websocket.query_params.get("token", "")
+        if not secrets.compare_digest(provided, token):
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     container: Container = websocket.app.state.container
     queue: asyncio.Queue[dict] = asyncio.Queue()

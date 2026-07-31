@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import uvicorn
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -24,6 +25,7 @@ from bruce.api.routes import (
     system,
     voice,
 )
+from bruce.api.security import require_token
 from bruce.automation.pending_actions import PendingActionManager
 from bruce.core.config import PROJECT_ROOT, Settings, get_settings
 from bruce.core.di import Container
@@ -41,6 +43,8 @@ from bruce.vision.factory import build_vision_loop
 from bruce.voice.factory import build_voice_loop
 
 logger = get_logger(__name__)
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def build_container(settings: Settings) -> Container:
@@ -115,6 +119,14 @@ def build_container(settings: Settings) -> Container:
 async def lifespan(app: FastAPI):
     settings = get_settings()
     configure_logging()
+
+    if settings.server.host not in _LOOPBACK_HOSTS and settings.server.api_token is None:
+        raise RuntimeError(
+            "Refusing to start: settings.server.host is non-loopback "
+            f"({settings.server.host!r}) but no server.api_token is set. "
+            "Set BRUCE_SERVER__API_TOKEN before binding to a network interface."
+        )
+
     container = build_container(settings)
     await container.plugin_manager.load_enabled()
     app.state.container = container
@@ -187,16 +199,24 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.include_router(health.router, prefix="/api")
-    app.include_router(chat.router, prefix="/api")
-    app.include_router(memory.router, prefix="/api")
-    app.include_router(plugins.router, prefix="/api")
-    app.include_router(voice.router, prefix="/api")
-    app.include_router(actions.router, prefix="/api")
-    app.include_router(mcp.router, prefix="/api")
-    app.include_router(agents.router, prefix="/api")
-    app.include_router(system.router, prefix="/api")
-    app.include_router(skills.router, prefix="/api")
+    auth = [Depends(require_token)]
+    app.include_router(health.router, prefix="/api", dependencies=auth)
+    app.include_router(chat.router, prefix="/api", dependencies=auth)
+    app.include_router(memory.router, prefix="/api", dependencies=auth)
+    app.include_router(plugins.router, prefix="/api", dependencies=auth)
+    app.include_router(voice.router, prefix="/api", dependencies=auth)
+    app.include_router(actions.router, prefix="/api", dependencies=auth)
+    app.include_router(mcp.router, prefix="/api", dependencies=auth)
+    app.include_router(agents.router, prefix="/api", dependencies=auth)
+    app.include_router(system.router, prefix="/api", dependencies=auth)
+    app.include_router(skills.router, prefix="/api", dependencies=auth)
+
+    # Websocket routers: no router-level auth dependency (see each module's
+    # ws_router comment) -- each websocket handler checks the token itself.
+    app.include_router(chat.ws_router, prefix="/api")
+    app.include_router(voice.ws_router, prefix="/api")
+    app.include_router(actions.ws_router, prefix="/api")
+    app.include_router(agents.ws_router, prefix="/api")
 
     static_dir = PROJECT_ROOT / "src" / "bruce" / "web" / "static"
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")
@@ -205,3 +225,15 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+def run() -> None:
+    """Entrypoint (`bruce-serve`) that actually reads settings.server.host/port,
+    unlike the raw `uvicorn bruce.main:app` CLI invocation documented for local
+    dev, which only ever binds loopback. Use this for remote/LAN access."""
+    settings = get_settings()
+    uvicorn.run("bruce.main:app", host=settings.server.host, port=settings.server.port)
+
+
+if __name__ == "__main__":
+    run()

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { apiFetch } from './apiFetch'
 
 const SESSION_KEY = 'bruce_session_id'
 
@@ -46,7 +47,7 @@ export function useChat({
       abortRef.current = controller
 
       try {
-        const res = await fetch('/api/chat', {
+        const res = await apiFetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ session_id: sessionIdRef.current, message: text }),

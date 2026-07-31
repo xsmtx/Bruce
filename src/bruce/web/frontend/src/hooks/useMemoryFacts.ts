@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { Fact } from '../types'
+import { apiFetch } from './apiFetch'
 
 export function useMemoryFacts() {
   const [facts, setFacts] = useState<Fact[]>([])
@@ -10,7 +11,7 @@ export function useMemoryFacts() {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/memory/facts')
+      const res = await apiFetch('/api/memory/facts')
       if (!res.ok) throw new Error(`Request failed: ${res.status}`)
       setFacts(await res.json())
     } catch (err) {
@@ -21,7 +22,7 @@ export function useMemoryFacts() {
   }, [])
 
   const deleteFact = useCallback(async (id: string) => {
-    const res = await fetch(`/api/memory/facts/${id}`, { method: 'DELETE' })
+    const res = await apiFetch(`/api/memory/facts/${id}`, { method: 'DELETE' })
     if (!res.ok) throw new Error(`Request failed: ${res.status}`)
     setFacts((prev) => prev.filter((f) => f.id !== id))
   }, [])

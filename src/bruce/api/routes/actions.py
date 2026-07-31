@@ -9,17 +9,22 @@ deciding on its own that the user agreed. See docs/ARCHITECTURE.md's
 from __future__ import annotations
 
 import asyncio
+import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 from bruce.api.deps import get_container
 from bruce.api.schemas import PendingActionOut
+from bruce.core.config import get_settings
 from bruce.core.di import Container
 from bruce.core.events import Event
 from bruce.core.logging import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+# See voice.py's ws_router comment: websocket routes can't use the HTTP-only
+# require_token dependency applied via include_router(dependencies=...).
+ws_router = APIRouter()
 
 
 @router.get("/actions/pending", response_model=list[PendingActionOut])
@@ -43,8 +48,14 @@ async def deny_action(action_id: str, container: Container = Depends(get_contain
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.websocket("/ws/action-events")
+@ws_router.websocket("/ws/action-events")
 async def action_events_ws(websocket: WebSocket) -> None:
+    token = get_settings().server.api_token
+    if token is not None:
+        provided = websocket.query_params.get("token", "")
+        if not secrets.compare_digest(provided, token):
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     container: Container = websocket.app.state.container
     queue: asyncio.Queue[dict] = asyncio.Queue()

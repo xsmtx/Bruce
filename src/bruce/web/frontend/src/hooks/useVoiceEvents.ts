@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { apiFetch } from './apiFetch'
+import { wsUrl } from './wsUrl'
 
 export type VoiceState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error' | 'off'
 
@@ -9,11 +11,6 @@ export interface VoiceStatus {
   state: VoiceState
   label: string
   enabled: boolean
-}
-
-function wsUrl(path: string): string {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${proto}//${location.host}${path}`
 }
 
 export function useVoiceEvents() {
@@ -50,7 +47,7 @@ export function useVoiceEvents() {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/voice/status')
+      const res = await apiFetch('/api/voice/status')
       const data = await res.json()
       if (data.running) {
         setStatus({ state: data.state, label: data.state, enabled: true })
@@ -71,7 +68,7 @@ export function useVoiceEvents() {
     setToggling(true)
     const endpoint = status.enabled ? '/api/voice/disable' : '/api/voice/enable'
     try {
-      const res = await fetch(endpoint, { method: 'POST' })
+      const res = await apiFetch(endpoint, { method: 'POST' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         throw new Error(data.detail || `Request failed: ${res.status}`)

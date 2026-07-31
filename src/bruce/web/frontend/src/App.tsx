@@ -4,10 +4,12 @@ import { Composer } from './components/Composer'
 import { VoicePill } from './components/VoicePill'
 import { Scene } from './components/Scene'
 import { SidePanel } from './components/SidePanel'
+import { TokenGate } from './components/TokenGate'
 import { useChat } from './hooks/useChat'
 import { useVoiceEvents, type AvatarState, type VoiceStatus } from './hooks/useVoiceEvents'
 import { useActionEvents } from './hooks/useActionEvents'
 import { useAgentEvents } from './hooks/useAgentEvents'
+import { apiFetch, setUnauthorizedHandler } from './hooks/apiFetch'
 import { timelineReducer } from './timelineReducer'
 
 let seq = 0
@@ -29,6 +31,7 @@ export default function App() {
   const [modelTag, setModelTag] = useState('connecting…')
   const [online, setOnline] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
+  const [authRequired, setAuthRequired] = useState(false)
 
   const { status: voiceStatus, toggle: toggleVoice, toggling, micLevel } = useVoiceEvents()
   const { resolveAction } = useActionEvents(dispatch)
@@ -53,9 +56,13 @@ export default function App() {
   const avatarState = deriveAvatarState(voiceStatus, sending)
 
   useEffect(() => {
+    setUnauthorizedHandler(() => setAuthRequired(true))
+  }, [])
+
+  useEffect(() => {
     async function loadHealth() {
       try {
-        const res = await fetch('/api/health')
+        const res = await apiFetch('/api/health')
         const data = await res.json()
         setModelTag(`${data.llm_provider} · ${data.llm_model}`)
         setOnline(true)
@@ -69,6 +76,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {authRequired && <TokenGate />}
       <header className="topbar">
         <div className="brand">
           <span className={`dot${online ? ' online' : ''}${sending ? ' busy' : ''}`} id="status-dot" />

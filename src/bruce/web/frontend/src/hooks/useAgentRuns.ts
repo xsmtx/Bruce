@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AgentsStatus } from '../types'
+import { apiFetch } from './apiFetch'
 
 const POLL_INTERVAL_MS = 3000
 
@@ -15,7 +16,7 @@ export function useAgentRuns(active: boolean) {
 
     async function poll() {
       try {
-        const res = await fetch('/api/agents/active')
+        const res = await apiFetch('/api/agents/active')
         if (!res.ok) return
         const data = await res.json()
         if (!cancelled) setStatus(data)

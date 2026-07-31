@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { Plugin } from '../types'
+import { apiFetch } from './apiFetch'
 
 export function usePlugins() {
   const [plugins, setPlugins] = useState<Plugin[]>([])
@@ -10,7 +11,7 @@ export function usePlugins() {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/plugins')
+      const res = await apiFetch('/api/plugins')
       if (!res.ok) throw new Error(`Request failed: ${res.status}`)
       setPlugins(await res.json())
     } catch (err) {

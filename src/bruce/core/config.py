@@ -30,6 +30,7 @@ class ServerConfig(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8420
     cors_origins: list[str] = []
+    api_token: str | None = None
 
 
 class LLMConfig(BaseModel):

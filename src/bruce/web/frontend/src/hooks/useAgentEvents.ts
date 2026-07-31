@@ -1,10 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { TimelineAction } from '../timelineReducer'
-
-function wsUrl(path: string): string {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${proto}//${location.host}${path}`
-}
+import { wsUrl } from './wsUrl'
 
 let seq = 0
 function nextId(prefix: string): string {

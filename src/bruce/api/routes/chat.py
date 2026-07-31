@@ -4,17 +4,22 @@
 from __future__ import annotations
 
 import json
+import secrets
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
 from bruce.api.deps import get_container
 from bruce.api.schemas import ChatRequest
+from bruce.core.config import get_settings
 from bruce.core.di import Container
 from bruce.core.logging import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter()
+# See voice.py's ws_router comment: websocket routes can't use the HTTP-only
+# require_token dependency applied via include_router(dependencies=...).
+ws_router = APIRouter()
 
 
 def _sse(event: str, data: dict) -> str:
@@ -39,8 +44,14 @@ async def chat(
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
-@router.websocket("/ws/chat")
+@ws_router.websocket("/ws/chat")
 async def chat_ws(websocket: WebSocket) -> None:
+    token = get_settings().server.api_token
+    if token is not None:
+        provided = websocket.query_params.get("token", "")
+        if not secrets.compare_digest(provided, token):
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     container: Container = websocket.app.state.container
     try:
