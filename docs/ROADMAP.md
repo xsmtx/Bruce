@@ -380,6 +380,29 @@ confirmed to stop firing (checked the backend access log) once the
 panel closes; chat streaming and the avatar's state both kept working
 normally while polling ran in the background — no stall.
 
+**Slice 6 (done): running agents panel.** The last "system panels" piece
+needing real backend work: `core/events.py`'s `EventBus` is pure
+fire-and-forget (no history), so a client opening the side panel mid-run
+saw nothing until the next event fired. `AgentCoordinator` now keeps an
+in-memory `AgentRunStatus` per session in `self._active_runs`, updated
+at each existing phase transition, with `run()`'s entire body wrapped in
+`try/finally` so the entry is removed on every exit path (completion,
+`deferred`, round-cap, or an exception) from one place rather than
+duplicated cleanup. New `GET /api/agents/active` is gated on
+`container.agent_coordinator is not None` — `agents.enabled` defaults to
+`false`, so out of the box this correctly reports "disabled," same
+opt-in pattern as slice 5. `hooks/useAgentRuns.ts`/
+`components/AgentRunsPanel.tsx` add a fourth `SidePanel` section
+(session id, human phase label, elapsed time), same polling-while-open
+pattern as slice 5. Live-verified with `agents.enabled=true` and a real
+multi-step task (git status + directory listing): watched
+`/api/agents/active` progress through real phases
+(architect → planning → executing (devops) → reviewing) via curl, then
+repeated the same in the browser — phase and elapsed time updating
+correctly, clearing once the turn finished — and confirmed the default
+disabled config renders the honest "disabled" message in both dev and
+production builds.
+
 ## Phase 7 — Skills / workflow-learning system
 Detects repeated workflows (deploys, log checks, PR reviews, etc.) and *asks*
 before turning one into a reusable Skill — never automatic. Skills carry

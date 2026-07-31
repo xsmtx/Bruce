@@ -1199,6 +1199,98 @@ kept working normally throughout, with the resource meters continuing
 to update in the background — i.e., the `interval=None` fix actually
 mattered and the concurrent request handling stayed healthy.
 
+### Slice 6: running agents panel
+
+The last "system panels" item flagged as needing real new backend work
+in the research before slice 4: a live view of the multi-agent
+Coordinator's current activity. `core/events.py`'s `EventBus` is pure
+fire-and-forget pub/sub — no history, no snapshot — and
+`api/routes/agents.py` only relayed those events over
+`/ws/agent-events`; a client that opened the side panel mid-run, or
+reconnected, saw nothing until the *next* event happened to fire. This
+slice closes that gap with an in-memory, queryable snapshot, deliberately
+not persisted to SQLite (unlike `PendingAction`) — "what's running right
+now" is inherently transient status, the same category as voice state
+(`/api/voice/status`, also in-memory), not a durable record.
+
+**`AgentRunStatus`** (new dataclass, `agents/coordinator.py`):
+`session_id`, `phase` (`"architect" | "planning" | "executing" |
+"reviewing" | "security"`), `executor`, `round`, `started_at`,
+`updated_at`. `AgentCoordinator` keeps `self._active_runs: dict[str,
+AgentRunStatus]` (keyed by `session_id`) and a `get_active_runs()`
+accessor. **Colocated with `AgentCoordinator` deliberately, not a
+separate registry module** — it already has a natural single owner per
+session at a time, and threading a second object through the same call
+sites `_set_phase` needed would have been pure indirection for no
+benefit at this scale.
+
+**`run()`'s entire body is now wrapped in `try/finally`**, removing the
+registry entry in `finally`. This is the one change that correctly
+covers every exit path `run()` already had — normal completion, the
+`deferred` early-break (a confirmation-needed tool call halts the turn),
+the round-cap `else` branch, and any exception — without adding
+special-case cleanup at each of those points individually. It also
+covers early consumer abandonment for free: since `run()` is an async
+*generator*, if a caller ever stopped iterating before exhaustion,
+Python's `GeneratorExit`/`.aclose()` mechanics still run a `finally`
+block wrapped around a `yield`, so the entry is removed even then —
+though in practice every current call site (the real conversation flow,
+and every test in `tests/test_agent_coordinator.py`) fully consumes the
+generator via `async for`.
+
+**`GET /api/agents/active`** (added to the existing
+`api/routes/agents.py`, alongside its WS route) returns
+`AgentsStatusOut { enabled, runs }`. `enabled` is
+`container.agent_coordinator is not None` — `agents.enabled` defaults to
+`false` (confirmed via `agents/factory.py`: `build_agent_coordinator`
+returns `None` when disabled), so this correctly reports "disabled" out
+of the box, the same opt-in-gating pattern as slice 5's `system_info`
+check. **Deliberately not merged with the WS feed**: `/ws/agent-events`
+already renders full plan/review/security cards live into the chat
+timeline (slices 1-4); this endpoint answers a different question —
+"what's in flight right now, even if I only just opened the panel" —
+that a snapshot answers and a fire-and-forget stream structurally
+cannot. Combining polling with WS-driven instant updates would be a
+reasonable future enhancement, not pursued here to keep this slice's
+scope matched to slice 5's (a polled snapshot, nothing more).
+
+**New test coverage**: registry tests confirm `get_active_runs()` is
+empty both before and after `run()` for each of its distinct exit paths
+(normal completion, `deferred`, round-cap exhaustion, and a raised
+exception) — proving `finally` cleanup fires correctly on all of them,
+not just the happy path. A separate mid-run test wraps the provider to
+snapshot `get_active_runs()` right after each `chat()` call returns,
+proving the registry actually transitions through real phases
+(`architect` → `planning` → `executing` → `reviewing`) during a run, not
+merely that it's empty at the boundaries (which a no-op implementation
+could also satisfy). Route tests cover both the default-disabled path
+(a real running app, real default config) and the enabled-with-a-run
+path (a direct unit-style call to the route function with a minimal
+stub container and a manually-populated registry entry).
+
+**Frontend**: `hooks/useAgentRuns.ts` / `components/AgentRunsPanel.tsx`
+are a fourth `SidePanel` section, following slice 5's exact
+`useSystemStatus.ts` shape (poll only while `active`, 3s interval, fully
+stop on close/unmount). Each run renders a truncated session id, a
+human phase label (`"Executing (devops)"`, `"Reviewing (round 1)"`,
+etc.), and an elapsed-time string computed client-side from
+`started_at`.
+
+**Live-verified with `agents.enabled=true`** (env override) and a
+genuine multi-step task (check `git status`, list a directory,
+summarize both — routed to the `devops` executor): curled
+`GET /api/agents/active` repeatedly during the turn and watched a real
+entry progress through `architect` → `planning` →
+`executing`/`devops`/round 0 → `reviewing`/round 0, then disappear once
+the turn completed — not simulated, the actual Coordinator pipeline
+running against the real local model. Repeated the identical
+progression through the browser (panel showing the session id, phase
+label, and elapsed time updating correctly across poll ticks, then
+clearing), and separately confirmed the default (disabled) config
+renders "Multi-agent Coordinator disabled." correctly in both the dev
+server and the production build. No console errors; full backend suite
+(312 tests) and `ruff` clean.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
