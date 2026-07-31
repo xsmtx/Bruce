@@ -4,7 +4,7 @@ import { Composer } from './components/Composer'
 import { VoicePill } from './components/VoicePill'
 import { Scene } from './components/Scene'
 import { useChat } from './hooks/useChat'
-import { useVoiceEvents } from './hooks/useVoiceEvents'
+import { useVoiceEvents, type AvatarState, type VoiceStatus } from './hooks/useVoiceEvents'
 import { useActionEvents } from './hooks/useActionEvents'
 import { useAgentEvents } from './hooks/useAgentEvents'
 import { timelineReducer } from './timelineReducer'
@@ -13,6 +13,14 @@ let seq = 0
 function nextId(prefix: string): string {
   seq += 1
   return `${prefix}-${Date.now()}-${seq}`
+}
+
+// Voice state is authoritative whenever voice is enabled; text-only mode
+// has no mic/TTS, so it can only ever show thinking (a request in
+// flight) or idle.
+function deriveAvatarState(voiceStatus: VoiceStatus, sending: boolean): AvatarState {
+  if (voiceStatus.enabled) return voiceStatus.state === 'off' ? 'idle' : voiceStatus.state
+  return sending ? 'thinking' : 'idle'
 }
 
 export default function App() {
@@ -39,6 +47,8 @@ export default function App() {
     onAssistantError: (id, message) => dispatch({ type: 'assistant_error', id, message }),
     onAssistantDone: (id) => dispatch({ type: 'assistant_done', id }),
   })
+
+  const avatarState = deriveAvatarState(voiceStatus, sending)
 
   useEffect(() => {
     async function loadHealth() {
@@ -71,7 +81,7 @@ export default function App() {
       </header>
 
       <div className="stage">
-        <Scene />
+        <Scene state={avatarState} />
       </div>
 
       <ChatTranscript items={timeline} onResolveAction={resolveAction} />

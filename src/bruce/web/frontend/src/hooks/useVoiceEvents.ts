@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type VoiceState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error' | 'off'
 
-interface VoiceStatus {
+// The avatar always shows some idle presence -- it has no "off" look.
+export type AvatarState = Exclude<VoiceState, 'off'>
+
+export interface VoiceStatus {
   state: VoiceState
   label: string
   enabled: boolean
