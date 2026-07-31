@@ -477,6 +477,28 @@ session each produced a real `get_current_datetime` call, and the
 route correctly detected the repeated sequence across real,
 independently-created sessions.
 
+**Slice 3 (done): Skill data model + create/list/delete.** The actual
+Skill concept — safety-classified, storable, deletable. Still no "ask
+the user" trigger (user's explicit scoping choice: no scheduler/
+background job exists anywhere in this codebase yet to drive a real
+proactive-ask experience, so this is the storage layer a future asker
+calls into once one exists). `skills/store.py`'s `SkillStore` computes
+a skill's safety level as the **max** `SafetyLevel` across every tool
+in its sequence — a skill is only as safe as its riskiest step — with
+an unknown tool name defaulting to `HIGH`, not the permissive
+`READ_ONLY`, matching this codebase's existing "unknown risk defaults
+to confirm-required" convention. New `POST`/`GET`/`DELETE /api/skills`;
+`GET /api/skills/patterns` gained an `already_saved` flag per pattern
+so a future asker can skip patterns that already have a skill.
+Deliberately no execution yet (so "critical skills always re-confirm"
+has no enforcement point — real future work, not dropped) and no JSON/
+YAML file export/import (the REST API's JSON bodies already serve that
+purpose). Live-verified against the real backend: a skill built from
+`get_current_datetime` came back `READ_ONLY`, one built from
+`run_shell_command` came back `HIGH`, and the `already_saved` flag
+correctly flipped true/false as a matching real skill was created and
+deleted against real detected pattern data.
+
 ## Phase 8 — Remote access & containerized architecture
 Authenticated local API server reachable from phone/tablet/other machines.
 Each major component (gateway, LLM, speech, vision, memory, RAG, automation,

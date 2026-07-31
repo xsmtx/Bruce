@@ -1540,6 +1540,83 @@ itself a small but real demonstration of exactly the cross-session
 detection the feature is meant to do. Full backend suite (341 tests) and
 `ruff` clean.
 
+### Slice 3: Skill data model + create/list/delete
+
+The actual **Skill** concept the roadmap describes: safety-classified,
+storable, deletable. **Still no "ask the user" trigger** — confirmed
+with the user before planning this slice — there is no scheduler or
+background job anywhere in this codebase yet (that's Phase 8
+territory), so a real "detect it happened → proactively ask" experience
+needs a UI/voice surface that doesn't exist. This slice builds the
+storage/creation layer a future asker will call into, same "infra
+before the human-facing feature" discipline every slice so far has
+followed (`system_info`'s structured collectors before its panel,
+`ToolCallHistory` before detection).
+
+**Safety classification, decided concretely**: a Skill's safety level is
+the **maximum** `SafetyLevel` (`automation/safety.py`'s existing enum —
+reused, not reinvented) across every tool in its `tool_sequence`, looked
+up via `PluginManager.find_tool()`. A skill is only as safe as its
+riskiest step. If a tool name can't be found (renamed/removed since
+detection ran, or a typo in a manually-authored skill), it defaults to
+`SafetyLevel.HIGH`, not the permissive `READ_ONLY` — "unknown risk
+defaults to confirm-required" is already this codebase's convention
+(`config/default.yaml`'s MCP `default_safety_level` comment: "unset
+means HIGH"). `requires_confirmation` is computed from that at
+serialization time (`SafetyLevel.requires_confirmation`), never stored
+redundantly.
+
+**`skills/models.py`'s `Skill`** shares `Base` like `ToolCallLog`/
+`PendingAction`: `id`, `name`, `tool_sequence_json` (mirrors
+`arguments_json`'s pattern), `safety_level` (computed **once**, at
+creation time — not re-derived on every read, so a skill's
+classification doesn't silently change if a plugin's tool set changes
+later), `rollback_notes` (`str | None`, free-text for now — no
+structured/executable rollback mechanism yet, that's a much bigger
+future feature), `source` (`"detected" | "manual"`), `created_at`.
+
+**`skills/store.py`'s `SkillStore`** (constructor shape copied from
+`PendingActionManager`'s — `sqlite` + `plugin_manager`, since safety
+classification needs the plugin registry): `create()` validates
+`tool_sequence` is non-empty and computes the max safety level;
+`list_all()` (newest-first, mirrors `list_pending`/`list_recent`);
+`delete()`; `exists_for_sequence()` — exact, order-sensitive match
+against the stored JSON-encoded sequence, used by the patterns route.
+
+**API**: `POST`/`GET`/`DELETE /api/skills` (new `SkillCreateIn`/
+`SkillOut` schemas — `SkillCreateIn.tool_sequence` has a Pydantic
+`min_length=1` constraint, so an empty sequence is rejected with a 422
+before it ever reaches the store). `GET /api/skills/patterns` (slice 2)
+gained `already_saved: bool` per pattern, computed via
+`skill_store.exists_for_sequence(pattern.tool_sequence)` — lets a
+future asker skip patterns that already have a matching skill.
+
+**Deliberately out of scope, noted rather than silently dropped**:
+actually *running* a Skill (so "critical skills always re-confirm,
+every time" has no enforcement point yet — a real requirement with
+nothing to attach it to until execution exists) and JSON/YAML file
+export/import (the REST API's JSON request/response bodies already
+serve as the de facto import/export mechanism; a literal downloadable
+file is deferred until a frontend "download" button or similar actually
+needs it).
+
+**New tests exercise the safety-derivation logic against a real
+`PluginManager`** with real builtin tools (`datetime` → `READ_ONLY`,
+`terminal` → `HIGH`), not mocks — the whole point of this slice is
+correct real-world safety classification, so the tests prove it against
+the actual `ToolSpec.safety_level` values those plugins declare, not an
+assumption about what they'd be.
+
+**Live-verified against the real backend**: `POST /api/skills` with
+`["get_current_datetime"]` came back `READ_ONLY`/
+`requires_confirmation: false`; the same with `["run_shell_command"]`
+came back `HIGH`/`requires_confirmation: true` — both against real
+registered plugin data, not a stub. `GET /api/skills/patterns`'s
+`already_saved` flag was confirmed to flip from `false` to `true` after
+creating a matching skill, and back to `false` after deleting it, all
+against the real detected-pattern data built up across this session's
+verification runs. Full backend suite (355 tests) and `ruff` clean.
+
 ## Testing strategy
 
 No test requires a live Ollama instance, network access, a microphone, or a
