@@ -12,7 +12,7 @@ from bruce.agents.factory import build_agent_coordinator
 from bruce.ai.conversation import ConversationManager
 from bruce.ai.personality import seed_traits
 from bruce.ai.providers.registry import build_provider
-from bruce.api.routes import actions, agents, chat, health, mcp, memory, plugins, voice
+from bruce.api.routes import actions, agents, chat, health, mcp, memory, plugins, system, voice
 from bruce.automation.pending_actions import PendingActionManager
 from bruce.core.config import PROJECT_ROOT, Settings, get_settings
 from bruce.core.di import Container
@@ -177,6 +177,7 @@ def create_app() -> FastAPI:
     app.include_router(actions.router, prefix="/api")
     app.include_router(mcp.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    app.include_router(system.router, prefix="/api")
 
     static_dir = PROJECT_ROOT / "src" / "bruce" / "web" / "static"
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")

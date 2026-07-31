@@ -53,6 +53,20 @@ export interface Plugin {
   description: string
 }
 
+// Mirrors api/schemas.py's SystemStatusOut.
+export interface SystemStatus {
+  available: boolean
+  cpu_percent: number | null
+  mem_percent: number | null
+  mem_used_gb: number | null
+  mem_total_gb: number | null
+  gpu_name: string | null
+  gpu_util_percent: number | null
+  gpu_mem_used_mb: number | null
+  gpu_mem_total_mb: number | null
+  gpu_temp_c: number | null
+}
+
 // A single ordered timeline: chat bubbles, pending-action cards, and
 // agent-event cards all interleave chronologically in one scrolling
 // transcript, same as the original app.js appended everything into one

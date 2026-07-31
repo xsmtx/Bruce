@@ -1,5 +1,6 @@
 import { MemoryPanel } from './MemoryPanel'
 import { PluginsPanel } from './PluginsPanel'
+import { SystemPanel } from './SystemPanel'
 
 interface SidePanelProps {
   open: boolean
@@ -16,6 +17,7 @@ export function SidePanel({ open, onClose }: SidePanelProps) {
         </button>
       </div>
       <div className="side-panel-body">
+        <SystemPanel active={open} />
         <MemoryPanel active={open} />
         <PluginsPanel active={open} />
       </div>

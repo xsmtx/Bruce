@@ -516,3 +516,38 @@ button#send-btn:disabled {
   color: var(--muted);
   line-height: 1.4;
 }
+
+.system-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--assistant-bubble);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.gpu-details {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: -2px;
+}

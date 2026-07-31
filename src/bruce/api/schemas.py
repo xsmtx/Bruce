@@ -35,6 +35,19 @@ class VoiceStatusOut(BaseModel):
     state: str
 
 
+class SystemStatusOut(BaseModel):
+    available: bool
+    cpu_percent: float | None = None
+    mem_percent: float | None = None
+    mem_used_gb: float | None = None
+    mem_total_gb: float | None = None
+    gpu_name: str | None = None
+    gpu_util_percent: float | None = None
+    gpu_mem_used_mb: float | None = None
+    gpu_mem_total_mb: float | None = None
+    gpu_temp_c: float | None = None
+
+
 class MCPServerIn(BaseModel):
     name: str
     transport: str  # "stdio" | "http"
