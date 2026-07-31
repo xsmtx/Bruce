@@ -25,6 +25,7 @@ from bruce.core.config import PersonalityConfig
 from bruce.core.events import EventBus
 from bruce.memory.memory_manager import MemoryManager
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 _NO_SECURITY_ARCHITECT = AssistantMessage(
     content="Straightforward approach.\nSECURITY_REVIEW: NO", tool_calls=[]
@@ -46,6 +47,11 @@ def pending(sqlite_store, plugin_manager):
     return PendingActionManager(sqlite_store, plugin_manager, EventBus())
 
 
+@pytest.fixture
+def tool_call_history(sqlite_store):
+    return ToolCallHistory(sqlite_store)
+
+
 _AGENT_TOPICS = [
     "agent.architecture_decided",
     "agent.plan_created",
@@ -65,10 +71,10 @@ def _events(bus: EventBus) -> list[tuple[str, dict]]:
 
 
 async def test_should_handle_skips_classifier_for_short_messages(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     provider = make_queued_stub_provider(responses=[AssistantMessage(content="never used")])
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus())
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus(), tool_call_history)
 
     result = await coordinator.should_handle("hi")
 
@@ -77,10 +83,10 @@ async def test_should_handle_skips_classifier_for_short_messages(
 
 
 async def test_should_handle_fails_safe_to_false_on_bad_json(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     provider = make_queued_stub_provider(responses=[AssistantMessage(content="not json at all")])
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus())
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus(), tool_call_history)
 
     result = await coordinator.should_handle("please refactor this whole module carefully")
 
@@ -89,23 +95,23 @@ async def test_should_handle_fails_safe_to_false_on_bad_json(
 
 
 async def test_should_handle_returns_true_on_route_to_agents_true(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     provider = make_queued_stub_provider(
         responses=[AssistantMessage(content='{"route_to_agents": true, "reason": "multi-step"}')]
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus())
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus(), tool_call_history)
 
     assert await coordinator.should_handle("please refactor this whole module carefully") is True
 
 
 async def test_should_handle_returns_false_on_route_to_agents_false(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     provider = make_queued_stub_provider(
         responses=[AssistantMessage(content='{"route_to_agents": false, "reason": "simple"}')]
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus())
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus(), tool_call_history)
 
     assert await coordinator.should_handle("what is today's date roughly speaking") is False
 
@@ -133,7 +139,9 @@ async def test_run_happy_path_read_only_tool_executes_and_reviewer_passes(
         final_reply="Here's the current time you asked for.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     base_messages = [ChatMessage(role="user", content="what time is it, tell me now please")]
 
     chunks = [
@@ -174,7 +182,9 @@ async def test_run_uses_devops_addendum_when_planner_selects_it(
         final_reply="All clean, nothing to commit.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     base_messages = [ChatMessage(role="user", content="check the git status and report back")]
 
     chunks = [
@@ -215,7 +225,9 @@ async def test_run_uses_research_addendum_when_planner_selects_it(
         final_reply="Here's what I found.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     base_messages = [ChatMessage(role="user", content="find out the current answer to this")]
 
     chunks = [
@@ -252,7 +264,9 @@ async def test_run_uses_meeting_addendum_when_planner_selects_it(
         final_reply="Here's the meeting summary.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     base_messages = [ChatMessage(role="user", content="summarize this meeting transcript for me")]
 
     chunks = [
@@ -298,7 +312,14 @@ async def test_run_stops_immediately_on_deferred_confirmation_no_duplicate_pendi
         ],
         final_reply="I need your approval before I can delete the file.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus, max_review_rounds=2)
+    coordinator = AgentCoordinator(
+        provider,
+        plugin_manager,
+        pending_mgr,
+        bus,
+        ToolCallHistory(sqlite_store),
+        max_review_rounds=2,
+    )
     base_messages = [ChatMessage(role="user", content="please delete the scratch file for me")]
 
     chunks = [
@@ -340,7 +361,14 @@ async def test_run_deferred_with_security_flagged_never_calls_security(
         ],
         final_reply="I need your approval before I can delete that file.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus, max_review_rounds=2)
+    coordinator = AgentCoordinator(
+        provider,
+        plugin_manager,
+        pending_mgr,
+        bus,
+        ToolCallHistory(sqlite_store),
+        max_review_rounds=2,
+    )
     base_messages = [
         ChatMessage(role="user", content="please delete this sensitive credentials file")
     ]
@@ -361,7 +389,7 @@ async def test_run_deferred_with_security_flagged_never_calls_security(
 
 
 async def test_run_gives_up_gracefully_after_max_review_rounds(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     bus = EventBus()
     events = _events(bus)
@@ -378,7 +406,9 @@ async def test_run_gives_up_gracefully_after_max_review_rounds(
         ],
         final_reply="I tried twice but couldn't get it fully right.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, bus, max_review_rounds=2)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending, bus, tool_call_history, max_review_rounds=2
+    )
     base_messages = [ChatMessage(role="user", content="do a complicated multi-step thing please")]
 
     chunks = [
@@ -395,7 +425,7 @@ async def test_run_gives_up_gracefully_after_max_review_rounds(
 
 
 async def test_run_round_cap_with_security_flagged_never_calls_security(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     """Same regression as the deferred case, for the other non-passing
     exit path: Reviewer ran but never passed, so Security must still be
@@ -411,7 +441,9 @@ async def test_run_round_cap_with_security_flagged_never_calls_security(
         ],
         final_reply="Couldn't get it right.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, bus, max_review_rounds=1)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending, bus, tool_call_history, max_review_rounds=1
+    )
     base_messages = [ChatMessage(role="user", content="handle this sensitive credential task")]
 
     chunks = [
@@ -441,7 +473,9 @@ async def test_run_security_not_invoked_when_not_flagged(
         final_reply="Done, all good.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     base_messages = [ChatMessage(role="user", content="do a simple non-sensitive task please")]
 
     chunks = [
@@ -472,7 +506,14 @@ async def test_run_security_fail_surfaces_as_caveat_without_extra_coder_round(
         final_reply="Done, but heads up: the key was stored in plaintext.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus, max_review_rounds=2)
+    coordinator = AgentCoordinator(
+        provider,
+        plugin_manager,
+        pending_mgr,
+        bus,
+        ToolCallHistory(sqlite_store),
+        max_review_rounds=2,
+    )
     base_messages = [ChatMessage(role="user", content="store my API key in a config file please")]
 
     chunks = [
@@ -509,7 +550,9 @@ async def test_run_security_pass_does_not_add_caveat(
         final_reply="Done, stored securely.",
     )
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     base_messages = [ChatMessage(role="user", content="store this credential securely please")]
 
     chunks = [
@@ -557,6 +600,7 @@ async def test_conversation_manager_falls_back_when_coordinator_raises(
         plugins=plugin_manager,
         pending_actions=pending_mgr,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
         coordinator=_BrokenCoordinator(),
     )
 
@@ -570,7 +614,7 @@ async def test_conversation_manager_falls_back_when_coordinator_raises(
 
 async def test_registry_empty_before_run(plugin_manager, pending, make_queued_stub_provider):
     provider = make_queued_stub_provider(responses=[_NO_SECURITY_ARCHITECT])
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus())
+    coordinator = AgentCoordinator(provider, plugin_manager, pending, EventBus(), tool_call_history)
 
     assert coordinator.get_active_runs() == []
 
@@ -616,7 +660,9 @@ async def test_registry_populated_mid_run_and_cleared_on_normal_completion(
             return await inner.list_models()
 
     pending_mgr = PendingActionManager(sqlite_store, plugin_manager, bus)
-    coordinator = AgentCoordinator(_SnapshotProvider(), plugin_manager, pending_mgr, bus)
+    coordinator = AgentCoordinator(
+        _SnapshotProvider(), plugin_manager, pending_mgr, bus, ToolCallHistory(sqlite_store)
+    )
     coordinator_holder["coordinator"] = coordinator
     base_messages = [ChatMessage(role="user", content="what time is it, tell me now please")]
 
@@ -658,7 +704,14 @@ async def test_registry_cleared_when_run_defers_on_confirmation(
         ],
         final_reply="I need your approval before I can delete the file.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending_mgr, bus, max_review_rounds=2)
+    coordinator = AgentCoordinator(
+        provider,
+        plugin_manager,
+        pending_mgr,
+        bus,
+        ToolCallHistory(sqlite_store),
+        max_review_rounds=2,
+    )
     base_messages = [ChatMessage(role="user", content="please delete the scratch file for me")]
 
     [c async for c in coordinator.run("s1", "please delete the scratch file for me", base_messages)]
@@ -667,7 +720,7 @@ async def test_registry_cleared_when_run_defers_on_confirmation(
 
 
 async def test_registry_cleared_after_round_cap_exhausted(
-    plugin_manager, pending, make_queued_stub_provider
+    plugin_manager, pending, tool_call_history, make_queued_stub_provider
 ):
     bus = EventBus()
     provider = make_queued_stub_provider(
@@ -681,7 +734,9 @@ async def test_registry_cleared_after_round_cap_exhausted(
         ],
         final_reply="I tried twice but couldn't get it fully right.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, bus, max_review_rounds=2)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending, bus, tool_call_history, max_review_rounds=2
+    )
     base_messages = [ChatMessage(role="user", content="do a complicated multi-step thing please")]
 
     [
@@ -694,7 +749,7 @@ async def test_registry_cleared_after_round_cap_exhausted(
     assert coordinator.get_active_runs() == []
 
 
-async def test_registry_cleared_when_run_raises(plugin_manager, pending):
+async def test_registry_cleared_when_run_raises(plugin_manager, pending, tool_call_history):
     class _RaisingProvider:
         async def chat(self, messages, *, temperature=0.7, tools=None):
             raise RuntimeError("boom")
@@ -706,7 +761,9 @@ async def test_registry_cleared_when_run_raises(plugin_manager, pending):
         async def list_models(self):
             return []
 
-    coordinator = AgentCoordinator(_RaisingProvider(), plugin_manager, pending, EventBus())
+    coordinator = AgentCoordinator(
+        _RaisingProvider(), plugin_manager, pending, EventBus(), tool_call_history
+    )
     base_messages = [ChatMessage(role="user", content="do something please")]
 
     with pytest.raises(RuntimeError):

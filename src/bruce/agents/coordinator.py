@@ -39,6 +39,7 @@ from bruce.automation.pending_actions import PendingActionManager
 from bruce.core.events import EventBus
 from bruce.core.logging import get_logger
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 logger = get_logger(__name__)
 
@@ -103,6 +104,7 @@ class AgentCoordinator:
         plugins: PluginManager,
         pending_actions: PendingActionManager,
         event_bus: EventBus,
+        tool_call_history: ToolCallHistory,
         temperature: float = 0.7,
         max_review_rounds: int = 2,
     ) -> None:
@@ -110,6 +112,7 @@ class AgentCoordinator:
         self._plugins = plugins
         self._pending_actions = pending_actions
         self._events = event_bus
+        self._tool_call_history = tool_call_history
         self._temperature = temperature
         self._max_review_rounds = max_review_rounds
         self._active_runs: dict[str, AgentRunStatus] = {}
@@ -221,6 +224,7 @@ class AgentCoordinator:
                     plugins=self._plugins,
                     pending_actions=self._pending_actions,
                     event_bus=self._events,
+                    tool_call_history=self._tool_call_history,
                     session_id=session_id,
                     messages=round_messages,
                     tools=tools,

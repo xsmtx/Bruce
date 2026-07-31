@@ -21,6 +21,7 @@ from bruce.automation.pending_actions import PendingActionManager
 from bruce.automation.safety import SafetyLevel
 from bruce.core.events import EventBus
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 _CODE_FENCE_BLOCK_RE = re.compile(r"```(?:json)?\s*\n?(.*?)```", re.DOTALL)
 
@@ -105,6 +106,7 @@ async def run_tool_loop(
     plugins: PluginManager,
     pending_actions: PendingActionManager,
     event_bus: EventBus,
+    tool_call_history: ToolCallHistory,
     session_id: str,
     messages: list[ChatMessage],
     tools: list[dict],
@@ -148,6 +150,9 @@ async def run_tool_loop(
                     session_id, call.name, call.arguments, safety_level
                 )
                 pending_summaries.append(pending)
+                tool_call_history.record(
+                    session_id, call.name, call.arguments, safety_level.name, True
+                )
                 tool_result_messages.append(
                     ChatMessage(
                         role="tool",
@@ -166,6 +171,9 @@ async def run_tool_loop(
                 await event_bus.publish(
                     "conversation.tool_call",
                     {"session_id": session_id, "tool": call.name, "arguments": call.arguments},
+                )
+                tool_call_history.record(
+                    session_id, call.name, call.arguments, safety_level.name, False
                 )
                 tool_result_messages.append(
                     ChatMessage(role="tool", content=result, tool_call_id=call.id, name=call.name)

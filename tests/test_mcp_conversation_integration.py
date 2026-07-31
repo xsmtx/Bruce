@@ -21,6 +21,7 @@ from bruce.core.events import EventBus
 from bruce.memory.memory_manager import MemoryManager
 from bruce.plugins.builtin import mcp_plugin
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 _STDIO_SERVER_SCRIPT = '''
 from mcp.server.mcpserver import MCPServer
@@ -100,6 +101,7 @@ async def test_mcp_tool_with_high_safety_defers_to_pending_action(
         plugins=mcp_plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "multiply 6 and 7")]
@@ -150,6 +152,7 @@ async def test_mcp_tool_with_read_only_override_executes_immediately(
         plugins=mcp_plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "multiply 3 and 4")]

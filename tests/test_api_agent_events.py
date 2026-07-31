@@ -14,6 +14,7 @@ from bruce.api.routes.agents import get_active_agent_runs
 from bruce.automation.pending_actions import PendingActionManager
 from bruce.core.events import EventBus
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 
 async def test_plan_created_and_review_verdict_events_are_published(
@@ -40,7 +41,9 @@ async def test_plan_created_and_review_verdict_events_are_published(
         ],
         final_reply="Final synthesized answer.",
     )
-    coordinator = AgentCoordinator(provider, plugin_manager, pending, bus)
+    coordinator = AgentCoordinator(
+        provider, plugin_manager, pending, bus, ToolCallHistory(sqlite_store)
+    )
 
     chunks = [
         c
@@ -130,7 +133,11 @@ async def test_active_agent_runs_reports_enabled_with_real_run(sqlite_store):
     bus = EventBus()
     pending = PendingActionManager(sqlite_store, plugin_manager, bus)
     coordinator = AgentCoordinator(
-        provider=None, plugins=plugin_manager, pending_actions=pending, event_bus=bus
+        provider=None,
+        plugins=plugin_manager,
+        pending_actions=pending,
+        event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
     coordinator._active_runs["s1"] = AgentRunStatus(
         session_id="s1", phase="reviewing", executor="coder", round=0

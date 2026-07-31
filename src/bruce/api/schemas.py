@@ -91,6 +91,16 @@ class AgentsStatusOut(BaseModel):
     runs: list[AgentRunOut]
 
 
+class ToolCallLogOut(BaseModel):
+    id: str
+    session_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    safety_level: str
+    required_confirmation: bool
+    created_at: str
+
+
 class PendingActionOut(BaseModel):
     id: str
     session_id: str

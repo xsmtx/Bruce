@@ -18,6 +18,7 @@ from bruce.core.config import PersonalityConfig
 from bruce.core.events import EventBus
 from bruce.memory.memory_manager import MemoryManager
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 
 @pytest.fixture
@@ -41,6 +42,7 @@ async def test_run_tool_loop_sets_immediate_reply_when_round_zero_needs_no_tools
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=EventBus(),
+        tool_call_history=ToolCallHistory(sqlite_store),
         session_id="s1",
         messages=messages,
         tools=plugin_manager.tool_specs(),
@@ -71,6 +73,7 @@ async def test_run_tool_loop_sets_deferred_on_confirmation_needed(
         ]
     )
     pending = PendingActionManager(sqlite_store, plugin_manager, EventBus())
+    history = ToolCallHistory(sqlite_store)
     messages = [ChatMessage(role="user", content="delete the scratch file")]
 
     result = await run_tool_loop(
@@ -78,6 +81,7 @@ async def test_run_tool_loop_sets_deferred_on_confirmation_needed(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=EventBus(),
+        tool_call_history=history,
         session_id="s1",
         messages=messages,
         tools=plugin_manager.tool_specs(),
@@ -89,6 +93,46 @@ async def test_run_tool_loop_sets_deferred_on_confirmation_needed(
     assert result.immediate_reply is None
     assert scratch.exists()  # not deleted — only deferred
     assert len(pending.list_pending("s1")) == 1
+
+    logged = history.list_recent()
+    assert len(logged) == 1
+    assert logged[0]["tool_name"] == "delete_file"
+    assert logged[0]["required_confirmation"] is True
+
+
+async def test_immediately_executed_tool_call_is_recorded_in_history(
+    sqlite_store, plugin_manager, make_queued_stub_provider
+):
+    provider = make_queued_stub_provider(
+        responses=[
+            AssistantMessage(
+                content="",
+                tool_calls=[ToolCallRequest(id="0", name="get_current_datetime", arguments={})],
+            ),
+            AssistantMessage(content="It's now.", tool_calls=[]),
+        ]
+    )
+    pending = PendingActionManager(sqlite_store, plugin_manager, EventBus())
+    history = ToolCallHistory(sqlite_store)
+    messages = [ChatMessage(role="user", content="what time is it")]
+
+    await run_tool_loop(
+        provider=provider,
+        plugins=plugin_manager,
+        pending_actions=pending,
+        event_bus=EventBus(),
+        tool_call_history=history,
+        session_id="s1",
+        messages=messages,
+        tools=plugin_manager.tool_specs(),
+        temperature=0.7,
+        max_rounds=5,
+    )
+
+    logged = history.list_recent()
+    assert len(logged) == 1
+    assert logged[0]["tool_name"] == "get_current_datetime"
+    assert logged[0]["required_confirmation"] is False
 
 
 async def test_conversation_manager_skips_second_llm_call_when_no_tools_needed(
@@ -113,6 +157,7 @@ async def test_conversation_manager_skips_second_llm_call_when_no_tools_needed(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "hi")]
@@ -155,6 +200,7 @@ async def test_deferred_confirmation_produces_a_final_reply_not_nothing(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "delete the scratch file")]

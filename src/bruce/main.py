@@ -12,7 +12,18 @@ from bruce.agents.factory import build_agent_coordinator
 from bruce.ai.conversation import ConversationManager
 from bruce.ai.personality import seed_traits
 from bruce.ai.providers.registry import build_provider
-from bruce.api.routes import actions, agents, chat, health, mcp, memory, plugins, system, voice
+from bruce.api.routes import (
+    actions,
+    agents,
+    chat,
+    health,
+    mcp,
+    memory,
+    plugins,
+    skills,
+    system,
+    voice,
+)
 from bruce.automation.pending_actions import PendingActionManager
 from bruce.core.config import PROJECT_ROOT, Settings, get_settings
 from bruce.core.di import Container
@@ -24,6 +35,7 @@ from bruce.memory.store import SqliteStore
 from bruce.memory.vector_store import VectorStore
 from bruce.plugins.manager import PluginManager
 from bruce.search.factory import build_file_index_loop
+from bruce.skills.history import ToolCallHistory
 from bruce.vision.factory import build_vision_loop
 from bruce.voice.factory import build_voice_loop
 
@@ -61,11 +73,12 @@ def build_container(settings: Settings) -> Container:
     pending_actions = PendingActionManager(
         sqlite=sqlite, plugin_manager=plugin_manager, event_bus=event_bus
     )
+    tool_call_history = ToolCallHistory(sqlite=sqlite)
 
     seed_traits(sqlite, settings.personality)
 
     agent_coordinator = build_agent_coordinator(
-        settings, provider, plugin_manager, pending_actions, event_bus
+        settings, provider, plugin_manager, pending_actions, event_bus, tool_call_history
     )
 
     conversation_manager = ConversationManager(
@@ -76,6 +89,7 @@ def build_container(settings: Settings) -> Container:
         plugins=plugin_manager,
         pending_actions=pending_actions,
         event_bus=event_bus,
+        tool_call_history=tool_call_history,
         temperature=settings.llm.temperature,
         coordinator=agent_coordinator,
     )
@@ -87,6 +101,7 @@ def build_container(settings: Settings) -> Container:
         memory_manager=memory_manager,
         plugin_manager=plugin_manager,
         pending_actions=pending_actions,
+        tool_call_history=tool_call_history,
         conversation_manager=conversation_manager,
         mcp_client_manager=get_mcp_client_manager(),
         agent_coordinator=agent_coordinator,
@@ -178,6 +193,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
     app.include_router(system.router, prefix="/api")
+    app.include_router(skills.router, prefix="/api")
 
     static_dir = PROJECT_ROOT / "src" / "bruce" / "web" / "static"
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")

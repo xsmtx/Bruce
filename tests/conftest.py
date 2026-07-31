@@ -178,8 +178,20 @@ def pending_actions(sqlite_store, event_collector):
 
 
 @pytest.fixture
+def tool_call_history(sqlite_store):
+    from bruce.skills.history import ToolCallHistory
+
+    return ToolCallHistory(sqlite_store)
+
+
+@pytest.fixture
 def conversation_manager(
-    sqlite_store, fake_vector_store, make_stub_provider, event_collector, pending_actions
+    sqlite_store,
+    fake_vector_store,
+    make_stub_provider,
+    event_collector,
+    pending_actions,
+    tool_call_history,
 ):
     bus, _ = event_collector
     provider = make_stub_provider(reply="Hi there friend")
@@ -193,4 +205,5 @@ def conversation_manager(
         plugins=plugins,
         pending_actions=pending_actions,
         event_bus=bus,
+        tool_call_history=tool_call_history,
     )

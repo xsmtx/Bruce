@@ -14,6 +14,7 @@ from bruce.automation.pending_actions import PendingActionManager
 from bruce.core.config import Settings
 from bruce.core.events import EventBus
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 
 def build_agent_coordinator(
@@ -22,6 +23,7 @@ def build_agent_coordinator(
     plugins: PluginManager,
     pending_actions: PendingActionManager,
     event_bus: EventBus,
+    tool_call_history: ToolCallHistory,
 ) -> AgentCoordinator | None:
     if not settings.agents.enabled:
         return None
@@ -30,6 +32,7 @@ def build_agent_coordinator(
         plugins=plugins,
         pending_actions=pending_actions,
         event_bus=event_bus,
+        tool_call_history=tool_call_history,
         temperature=settings.llm.temperature,
         max_review_rounds=settings.agents.max_review_rounds,
     )

@@ -36,6 +36,7 @@ from bruce.core.logging import get_logger
 from bruce.memory.memory_manager import MemoryManager
 from bruce.memory.store import SqliteStore
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 if TYPE_CHECKING:
     from bruce.agents.coordinator import AgentCoordinator
@@ -57,6 +58,7 @@ class ConversationManager:
         plugins: PluginManager,
         pending_actions: PendingActionManager,
         event_bus: EventBus,
+        tool_call_history: ToolCallHistory,
         temperature: float = 0.7,
         coordinator: AgentCoordinator | None = None,
     ) -> None:
@@ -66,6 +68,7 @@ class ConversationManager:
         self._personality_config = personality_config
         self._plugins = plugins
         self._pending_actions = pending_actions
+        self._tool_call_history = tool_call_history
         self._events = event_bus
         self._temperature = temperature
         self._coordinator = coordinator
@@ -104,6 +107,7 @@ class ConversationManager:
             plugins=self._plugins,
             pending_actions=self._pending_actions,
             event_bus=self._events,
+            tool_call_history=self._tool_call_history,
             session_id=session_id,
             messages=messages,
             tools=tools,

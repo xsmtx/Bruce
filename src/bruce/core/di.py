@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from bruce.memory.store import SqliteStore
     from bruce.plugins.manager import PluginManager
     from bruce.search.indexer import FileIndexLoop
+    from bruce.skills.history import ToolCallHistory
     from bruce.vision.pipeline import VisionLoop
     from bruce.voice.pipeline import VoiceLoop
 
@@ -34,6 +35,7 @@ class Container:
     memory_manager: MemoryManager
     plugin_manager: PluginManager
     pending_actions: PendingActionManager
+    tool_call_history: ToolCallHistory
     conversation_manager: ConversationManager
     mcp_client_manager: MCPClientManager
     voice_loop: VoiceLoop | None = None

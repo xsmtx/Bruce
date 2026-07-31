@@ -23,6 +23,7 @@ from bruce.core.config import PersonalityConfig
 from bruce.core.events import EventBus
 from bruce.memory.memory_manager import MemoryManager
 from bruce.plugins.manager import PluginManager
+from bruce.skills.history import ToolCallHistory
 
 
 @pytest.fixture
@@ -35,6 +36,11 @@ async def plugin_manager():
 @pytest.fixture
 def pending_actions(sqlite_store, plugin_manager):
     return PendingActionManager(sqlite_store, plugin_manager, EventBus())
+
+
+@pytest.fixture
+def tool_call_history(sqlite_store):
+    return ToolCallHistory(sqlite_store)
 
 
 def _make_conversation(
@@ -56,6 +62,7 @@ def _make_conversation(
         plugins=plugin_manager,
         pending_actions=pending_actions,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     ), provider
 
 
@@ -131,6 +138,7 @@ async def test_read_only_tool_call_still_executes_immediately(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "what time is it")]
@@ -167,6 +175,7 @@ async def test_recovers_a_tool_call_printed_as_json_text(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "delete the scratch file")]
@@ -207,6 +216,7 @@ async def test_recovers_a_tool_call_wrapped_in_a_json_code_fence(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "delete the scratch file")]
@@ -358,6 +368,7 @@ async def test_chains_multiple_read_only_tool_calls_across_rounds(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "what time is it and what's active")]
@@ -414,6 +425,7 @@ async def test_chain_halts_automatically_when_a_later_round_needs_confirmation(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [
@@ -456,6 +468,7 @@ async def test_round_cap_produces_synthetic_limit_message_and_final_answer(
         plugins=plugin_manager,
         pending_actions=pending,
         event_bus=bus,
+        tool_call_history=ToolCallHistory(sqlite_store),
     )
 
     chunks = [c async for c in conversation.stream_reply("s1", "keep checking the time")]
