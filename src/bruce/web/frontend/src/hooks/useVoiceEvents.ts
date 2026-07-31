@@ -19,6 +19,7 @@ function wsUrl(path: string): string {
 export function useVoiceEvents() {
   const [status, setStatus] = useState<VoiceStatus>({ state: 'off', label: 'voice off', enabled: false })
   const [toggling, setToggling] = useState(false)
+  const [micLevel, setMicLevel] = useState(0)
   const wsRef = useRef<WebSocket | null>(null)
 
   const connect = useCallback(() => {
@@ -30,10 +31,13 @@ export function useVoiceEvents() {
       if (msg.topic === 'voice.state_changed') {
         const state = msg.payload.state as VoiceState
         setStatus({ state, label: state, enabled: true })
+      } else if (msg.topic === 'voice.mic_level') {
+        setMicLevel(msg.payload.level as number)
       }
     }
     ws.onclose = () => {
       wsRef.current = null
+      setMicLevel(0)
     }
   }, [])
 
@@ -89,5 +93,5 @@ export function useVoiceEvents() {
     }
   }, [status.enabled, connect])
 
-  return { status, toggle, toggling }
+  return { status, toggle, toggling, micLevel }
 }

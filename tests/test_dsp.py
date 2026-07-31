@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from bruce.voice.dsp import AutomaticGainControl, EchoCanceller, NoiseSuppressor, resample
+from bruce.voice.dsp import (
+    AutomaticGainControl,
+    EchoCanceller,
+    NoiseSuppressor,
+    compute_level,
+    resample,
+)
 
 
 def _tone(amplitude: float, freq: float = 440.0, n: int = 512, sr: int = 16000) -> np.ndarray:
@@ -127,3 +133,24 @@ class TestResample:
         x = np.zeros(2205, dtype=np.float32)  # 0.1s at 22050Hz
         out = resample(x, 22050, 16000)
         assert abs(len(out) - 1600) <= 2  # ~0.1s at 16000Hz
+
+
+class TestComputeLevel:
+    def test_true_silence_is_zero(self):
+        assert compute_level(np.zeros(512, dtype=np.float32)) == 0.0
+
+    def test_full_scale_tone_is_near_one(self):
+        assert compute_level(_tone(1.0)) > 0.9
+
+    def test_quiet_tone_is_low_but_nonzero(self):
+        level = compute_level(_tone(0.01))
+        assert 0.0 < level < 0.5
+
+    def test_louder_tone_scores_higher_than_quieter_tone(self):
+        quiet = compute_level(_tone(0.01))
+        loud = compute_level(_tone(0.3))
+        assert loud > quiet
+
+    def test_result_always_clipped_to_unit_range(self):
+        assert 0.0 <= compute_level(_tone(1.0)) <= 1.0
+        assert 0.0 <= compute_level(np.zeros(512, dtype=np.float32)) <= 1.0

@@ -165,6 +165,49 @@ async def test_happy_path_wake_listen_think_speak_idle(
     assert any(t.role == "assistant" for t in turns)
 
 
+async def test_mic_level_events_published_during_run(
+    event_collector, conversation_manager, pending_actions
+):
+    """voice.mic_level isn't a topic event_collector's fixture subscribes
+    to, so this uses its own dedicated collector on the same bus rather
+    than touching the shared fixture."""
+    bus, _ = event_collector
+    mic_level_events: list[dict] = []
+    bus.subscribe("voice.mic_level", lambda e: mic_level_events.append(e.payload))
+
+    audio_io = ScriptedFrames(count=4)
+    wake_word = FakeWakeWord(scores=[0.9])
+    vad = FakeVad(probs=[0.9, 0.1, 0.1])
+    transcriber = FakeTranscriber(
+        UtteranceResult(text="hello bruce", language="en", language_probability=0.95)
+    )
+
+    loop = VoiceLoop(
+        audio_io=audio_io,
+        wake_word=wake_word,
+        vad=vad,
+        transcriber=transcriber,
+        speaker=FakeSpeaker(),
+        conversation=conversation_manager,
+        pending_actions=pending_actions,
+        event_bus=bus,
+        sample_rate=16000,
+        frame_samples=512,
+        wake_word_threshold=0.5,
+        vad_threshold=0.5,
+        silence_timeout_ms=64,
+        max_utterance_ms=30_000,
+        barge_in_enabled=False,
+    )
+
+    loop.start()
+    await asyncio.wait_for(loop._task, timeout=5)
+
+    assert len(mic_level_events) >= 1
+    for payload in mic_level_events:
+        assert 0.0 <= payload["level"] <= 1.0
+
+
 async def test_empty_transcript_returns_to_idle_without_a_reply(
     event_collector, conversation_manager, pending_actions
 ):

@@ -40,6 +40,7 @@ from bruce.voice.dsp import (
     AutomaticGainControl,
     EchoCanceller,
     NoiseSuppressor,
+    compute_level,
     float32_to_int16,
     int16_to_float32,
     resample,
@@ -157,10 +158,29 @@ class VoiceLoop:
             max_utterance_ms=max_utterance_ms,
         )
 
+        # Frames arrive every ~32ms at the pipeline's native config;
+        # publishing a mic-level event on every single one (~31/sec) would
+        # be needless WS/render churn for a simple bar meter, so this
+        # throttles to roughly 10Hz. Frame-duration-based rather than a
+        # hardcoded frame count, so it stays correct if frame_samples/
+        # sample_rate ever change. Shared between `_run()` and
+        # `_monitor_barge_in()` since only one of the two is ever actively
+        # consuming frames at a given moment (never concurrently).
+        self._level_throttle_frames = max(1, round(100.0 / self._frame_ms))
+        self._level_frame_counter = 0
+
         self._state = VoiceState.IDLE
         self._task: asyncio.Task | None = None
         self._awaiting_confirmation: list[dict] | None = None
         self._events.subscribe("conversation.pending_actions", self._on_pending_actions)
+
+    async def _maybe_publish_level(self, raw_frame: np.ndarray) -> None:
+        self._level_frame_counter += 1
+        if self._level_frame_counter < self._level_throttle_frames:
+            return
+        self._level_frame_counter = 0
+        level = compute_level(int16_to_float32(raw_frame))
+        await self._events.publish("voice.mic_level", {"level": level})
 
     def _on_pending_actions(self, event: Event) -> None:
         if event.payload.get("session_id") == self.SESSION_ID:
@@ -199,6 +219,7 @@ class VoiceLoop:
     async def _run(self) -> None:
         utterance_frames: list[np.ndarray] = []
         async for raw_frame in self._audio_io.frames():
+            await self._maybe_publish_level(raw_frame)
             frame_f32 = self._agc.process(int16_to_float32(raw_frame))
 
             if self._state == VoiceState.IDLE:
@@ -362,6 +383,7 @@ class VoiceLoop:
         async for raw_frame in self._audio_io.frames():
             if cancel_event.is_set():
                 return None
+            await self._maybe_publish_level(raw_frame)
             frame_f32 = self._agc.process(int16_to_float32(raw_frame))
             reference = reference_buffer.pop_matching(len(frame_f32))
             frame_for_vad = (

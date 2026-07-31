@@ -37,6 +37,17 @@ def resample(audio: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
     return resample_poly(audio, up, down).astype(np.float32)
 
 
+def compute_level(frame: np.ndarray, floor_db: float = -60.0) -> float:
+    """A 0-1 mic level for UI meters, dB-mapped rather than raw linear RMS
+    -- typical speech RMS in a [-1, 1] signal is only a few percent of full
+    scale, so a linear bar would look almost permanently empty except on
+    loud peaks. `floor_db..0` maps to `0..1`, matching how real level
+    meters render."""
+    rms = float(np.sqrt(np.mean(np.square(frame)) + 1e-12))
+    db = 20.0 * math.log10(rms + 1e-12)
+    return float(np.clip((db - floor_db) / -floor_db, 0.0, 1.0))
+
+
 class AutomaticGainControl:
     """Rolling-RMS gain normalizer with asymmetric attack/release smoothing."""
 

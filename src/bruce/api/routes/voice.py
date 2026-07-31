@@ -23,6 +23,7 @@ _VOICE_TOPICS = [
     "voice.utterance_transcribed",
     "voice.speaking_interrupted",
     "voice.turn_failed",
+    "voice.mic_level",
 ]
 
 

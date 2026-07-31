@@ -30,7 +30,7 @@ export default function App() {
   const [online, setOnline] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
 
-  const { status: voiceStatus, toggle: toggleVoice, toggling } = useVoiceEvents()
+  const { status: voiceStatus, toggle: toggleVoice, toggling, micLevel } = useVoiceEvents()
   const { resolveAction } = useActionEvents(dispatch)
   useAgentEvents(dispatch)
 
@@ -97,7 +97,12 @@ export default function App() {
       <ChatTranscript items={timeline} onResolveAction={resolveAction} />
       <Composer onSend={sendMessage} disabled={sending} />
 
-      <SidePanel open={panelOpen} onClose={() => setPanelOpen(false)} />
+      <SidePanel
+        open={panelOpen}
+        onClose={() => setPanelOpen(false)}
+        voiceEnabled={voiceStatus.enabled}
+        micLevel={micLevel}
+      />
     </div>
   )
 }
