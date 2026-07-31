@@ -1,7 +1,6 @@
-"""SkillStore: create/list/delete named, safety-classified tool-call
-sequences. No execution yet -- that's a later Phase 7 slice, once it
-exists "critical skills always re-confirm, every time" gets enforced
-there, not here.
+"""SkillStore: create/list/get/delete named, safety-classified tool-call
+sequences. Execution lives in skills/runner.py, which uses get() to look
+a Skill up before running it.
 """
 
 from __future__ import annotations
@@ -68,6 +67,11 @@ class SkillStore:
             db.add(skill)
             db.flush()
             return _to_dict(skill)
+
+    def get(self, skill_id: str) -> dict[str, Any] | None:
+        with self._sqlite.session() as db:
+            row = db.get(Skill, skill_id)
+            return _to_dict(row) if row is not None else None
 
     def list_all(self) -> list[dict[str, Any]]:
         with self._sqlite.session() as db:

@@ -183,3 +183,67 @@ def test_patterns_already_saved_flag_reflects_real_skill_creation(
         "/api/skills/patterns", params={"sequence_length": 1, "min_occurrences": 2}
     ).json()
     assert after[0]["already_saved"] is True
+
+
+def test_run_a_read_only_skill_completes_immediately(client):
+    skill = client.post(
+        "/api/skills",
+        json={"name": "check time", "tool_sequence": ["get_current_datetime"]},
+    ).json()
+
+    resp = client.post(
+        f"/api/skills/{skill['id']}/run",
+        json={"session_id": "s1", "arguments": [{}]},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["completed"] is True
+    assert body["steps"][0]["status"] == "executed"
+    assert body["steps"][0]["result"]  # a real datetime string
+
+
+def test_run_a_high_risk_skill_halts_and_can_be_approved_through_the_real_confirmation_flow(
+    client,
+):
+    skill = client.post(
+        "/api/skills",
+        json={"name": "run a command", "tool_sequence": ["run_shell_command"]},
+    ).json()
+
+    run_resp = client.post(
+        f"/api/skills/{skill['id']}/run",
+        json={"session_id": "s1", "arguments": [{"command": "dir", "shell": "cmd"}]},
+    )
+    assert run_resp.status_code == 200
+    run_body = run_resp.json()
+    assert run_body["completed"] is False
+    assert run_body["steps"][0]["status"] == "deferred"
+    pending_id = run_body["steps"][0]["pending_action_id"]
+    assert pending_id is not None
+
+    # Proves genuine interop, not just that each system independently
+    # claims to work: approve through the real, already-existing
+    # confirmation route and confirm it actually executed for real.
+    approve_resp = client.post(f"/api/actions/{pending_id}/approve")
+    assert approve_resp.status_code == 200
+    approved = approve_resp.json()
+    assert approved["status"] == "executed"
+    assert approved["result"]  # real stdout came back
+
+
+def test_run_unknown_skill_returns_404(client):
+    resp = client.post("/api/skills/does-not-exist/run", json={"session_id": "s1", "arguments": []})
+    assert resp.status_code == 404
+
+
+def test_run_with_mismatched_arguments_length_returns_400(client):
+    skill = client.post(
+        "/api/skills",
+        json={"name": "check time", "tool_sequence": ["get_current_datetime"]},
+    ).json()
+
+    resp = client.post(
+        f"/api/skills/{skill['id']}/run",
+        json={"session_id": "s1", "arguments": []},  # skill needs 1, gave 0
+    )
+    assert resp.status_code == 400

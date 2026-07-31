@@ -64,6 +64,21 @@ def test_list_all_returns_newest_first(store):
     assert ids == [second["id"], first["id"]]
 
 
+def test_get_returns_the_matching_skill(store):
+    skill = store.create("check time", ["get_current_datetime"])
+
+    found = store.get(skill["id"])
+    assert found is not None
+    assert found["id"] == skill["id"]
+    assert found["name"] == skill["name"]
+    assert found["tool_sequence"] == skill["tool_sequence"]
+    assert found["safety_level"] == skill["safety_level"]
+
+
+def test_get_unknown_id_returns_none(store):
+    assert store.get("does-not-exist") is None
+
+
 def test_delete_removes_and_returns_true(store):
     skill = store.create("temp", ["get_current_datetime"])
 

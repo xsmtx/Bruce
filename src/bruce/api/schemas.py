@@ -126,6 +126,25 @@ class SkillOut(BaseModel):
     created_at: str
 
 
+class SkillRunIn(BaseModel):
+    session_id: str
+    arguments: list[dict[str, Any]]
+
+
+class SkillStepOut(BaseModel):
+    tool_name: str
+    status: str  # "executed" | "deferred"
+    result: str | None
+    pending_action_id: str | None
+
+
+class SkillRunOut(BaseModel):
+    skill_id: str
+    session_id: str
+    completed: bool
+    steps: list[SkillStepOut]
+
+
 class PendingActionOut(BaseModel):
     id: str
     session_id: str

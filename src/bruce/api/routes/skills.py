@@ -1,9 +1,9 @@
 """Phase 7: read access to the persistent tool-call history (slice 1),
-repeated-sequence detection over it (slice 2), and the Skill data model
+repeated-sequence detection over it (slice 2), the Skill data model
 (slice 3) -- create/list/delete a named, safety-classified tool-call
-sequence. No execution yet, and no automatic "ask the user" trigger --
-that needs a UI/voice surface that doesn't exist yet; this is the
-storage layer a future asker will call into.
+sequence -- and Skill execution (slice 4). No automatic "ask the user"
+trigger -- that needs a UI/voice surface that doesn't exist yet; this is
+the storage/execution layer a future asker will call into.
 """
 
 from __future__ import annotations
@@ -11,9 +11,17 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from bruce.api.deps import get_container
-from bruce.api.schemas import DetectedPatternOut, SkillCreateIn, SkillOut, ToolCallLogOut
+from bruce.api.schemas import (
+    DetectedPatternOut,
+    SkillCreateIn,
+    SkillOut,
+    SkillRunIn,
+    SkillRunOut,
+    ToolCallLogOut,
+)
 from bruce.core.di import Container
 from bruce.skills.detection import find_repeated_sequences
+from bruce.skills.runner import run_skill
 
 router = APIRouter()
 
@@ -71,3 +79,24 @@ async def delete_skill(
     if not deleted:
         raise HTTPException(status_code=404, detail="Skill not found")
     return {"deleted": True}
+
+
+@router.post("/skills/{skill_id}/run", response_model=SkillRunOut)
+async def run_skill_route(
+    skill_id: str, body: SkillRunIn, container: Container = Depends(get_container)
+) -> dict:
+    skill = container.skill_store.get(skill_id)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+
+    try:
+        return await run_skill(
+            skill=skill,
+            arguments=body.arguments,
+            session_id=body.session_id,
+            plugins=container.plugin_manager,
+            pending_actions=container.pending_actions,
+            tool_call_history=container.tool_call_history,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
